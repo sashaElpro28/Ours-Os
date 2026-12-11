@@ -1,24 +1,26 @@
 # VMM — étape de préparation
 
-Cette étape ajoute un prototype C17 freestanding de tables x86-64 à quatre niveaux. Elle ne remplace pas l'espace de tables actif.
+Cette étape ajoute un prototype C17 freestanding de tables x86-64 à quatre niveaux. Elle construit une hiérarchie indépendante entièrement possédée par OurOS, mais ne remplace pas l'espace de tables actif.
 
 ## Fonctionnement présent
 
 - `vmm_prepare()` vérifie paging actif, PAE, absence de LA57, et détecte MAXPHYADDR via CPUID; lit CR3 et accède à la page racine Limine via HHDM.
 - La conversion de table respecte les types mappés par le protocole Limine base revision 3 : usable, bootloader reclaimable, executable/modules et framebuffer.
-- Alloue une nouvelle page racine via PMM et copie les 512 entrées du PML4 actif. Les sous-arbres existants sont partagés en lecture seule par ce prototype.
-- Le kernel, l'adresse de pile, la structure Limine et une adresse bitmap HHDM sont comparés entre la table active et le clone. Les tests échouent si un de ces mappings n'est pas conservé.
+- Alloue une nouvelle racine via PMM, parcourt les quatre niveaux du CR3 actif, alloue/copie chaque page de table et réécrit les liens vers les copies. Les feuilles 4 KiB et les mappings huge hérités sont copiés tels quels : leurs pages cibles conservent leur propriétaire initial.
+- La racine et toutes les pages de tables possédées par OurOS sont suivies dans une liste fixe de 4096 entrées. Les cycles de tables sont rejetés, les erreurs libèrent les sous-arbres déjà créés, et les pages allouées doivent être adressables selon MAXPHYADDR.
+- Avant les opérations de test, parcourt la hiérarchie créée et vérifie que la racine et chaque table intermédiaire atteignable figurent dans la liste de propriété et restent occupées dans le PMM.
+- Le kernel, l'adresse de pile, la structure Limine, une adresse bitmap HHDM et les plages IDTR/GDTR sont comparés entre la table active et la nouvelle racine. Les tests échouent si un de ces mappings n'est pas conservé.
 - Le test sélectionne un slot PML4 supérieur vide et construit ses propres niveaux manquants à partir de pages PMM nettoyées.
-- Toute insertion/suppression sous un slot hérité Limine est rejetée. Les niveaux présents sous un slot nouvellement créé doivent eux-mêmes appartenir au VMM avant d'être modifiés.
-- Map accepte les indicateurs lecture/écriture, user/supervisor et exécutable/NX. Le test vérifie RW+US+NX et read-only+US+exécutable dans le clone inactif. Les mappings hérités en pages de 2 Mio/1 Gio sont parcourus pour traduction; leur création n'est pas implémentée.
-- Vérifie une traduction d'offset, rejette une seconde insertion, rejette une adresse absente, supprime la feuille, vérifie qu'elle ne traduit plus et libère les tables créées ainsi que la racine et page de test.
-- Les pages nouvellement créées sont suivies dans une table statique de capacité limitée (512 pages). La capacité/gestionnaire d'espaces sera revue avant des mappings réels.
+- Le test ajoute puis retire un mapping dans le même slot PML4 que le kernel; il vérifie que le CR3 actif n'a pas changé. Cela valide une séparation réelle des pages de tables sur le chemin testé.
+- Map accepte les indicateurs lecture/écriture, user/supervisor et exécutable/NX, mais refuse une page de table possédée comme cible feuille. Le test vérifie RW+US+NX et read-only+US+exécutable dans le clone inactif. Les mappings hérités en pages de 2 Mio/1 Gio sont parcourus pour traduction; leur création n'est pas implémentée.
+- Vérifie une traduction d'offset, rejette une seconde insertion, rejette une adresse absente, supprime la feuille, vérifie qu'elle ne traduit plus et libère les pages temporaires. La hiérarchie complète reste allouée après le test.
+- Les pages de tables sont suivies dans une table statique de capacité limitée (4096 pages). La capacité/gestionnaire d'espaces sera revue avant des mappings réels.
 
 ## Limite de sûreté délibérée
 
-Le nouveau PML4 n'est jamais chargé dans CR3. Il est donc possible de tester la structure et la marche logicielle sans risquer de perdre la pile, l'IDT, le code kernel, les données Limine ou le HHDM. Ce test n'établit pas que le changement CR3 fonctionne. Les mappings hérités dans le clone pointent vers des sous-arbres actifs partagés : ils ne sont ni modifiables ni libérables par le prototype. Seul le slot vide créé par le test et ses tables sont détenus par le prototype.
+Le nouveau PML4 n'est jamais chargé dans CR3. Il est donc possible de tester la structure et la marche logicielle sans risquer de perdre la pile, l'IDT, le code kernel, les données Limine ou le HHDM. Ce test n'établit pas que le changement CR3 fonctionne. Toutes les pages de tables de la nouvelle hiérarchie appartiennent à OurOS; les pages référencées par les entrées feuille (kernel, RAM, framebuffer, etc.) gardent leur propriété d'origine. Le test conserve le nouvel arbre inactif en mémoire après avoir rendu uniquement ses allocations temporaires.
 
-Les entrées nouvelles peuvent tester les bits RW, US et NX (si NX est exposé par CPUID et EFER.NXE est actif); ces droits sont examinés dans le walker logiciel tant que le clone est inactif. La création de pages huge, espaces multiples, API publique stabilisée, verrou SMP, page fault VMM et invalidation TLB restent à faire. La prochaine étape doit construire une racine possédée entièrement par le kernel avec une copie définie des mappings indispensables avant d'envisager la bascule CR3.
+Les entrées nouvelles peuvent tester les bits RW, US et NX (si NX est exposé par CPUID et EFER.NXE est actif); ces droits sont examinés dans le walker logiciel tant que la racine est inactive. La limite de 4096 pages de tables est volontaire et peut faire échouer proprement un clone très fragmenté. La création de mappings huge, espaces multiples, API publique stabilisée, verrou SMP, page fault VMM et invalidation TLB restent à faire. Avant la bascule CR3, il faut encore auditer les autres configurations Limine, définir une stratégie de rollback, tester les effets matériels des permissions et vérifier les mappings IDT/TSS/interruptions avec des tests dédiés.
 
 ## Vérification
 

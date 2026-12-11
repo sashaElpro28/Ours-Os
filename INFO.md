@@ -16,9 +16,9 @@ Mise à jour : 11 décembre 2026. Les résultats décrivent les tests réellemen
 - Conversion physique vers HHDM disponible pour préparer le futur VMM.
 - À 256 MiB, le test d’exhaustion alloue toutes les pages libres, confirme l’échec propre d’une allocation supplémentaire, puis libère tout et vérifie le compteur initial. Sur les VM ayant plus de 65 536 pages libres, il ne teste qu’une demande supérieure au disponible.
 - Teste également qu’une libération multi-pages partiellement invalide ne modifie aucun des autres bits de la plage.
-- Prototype VMM : lit CR3, vérifie le mode quatre niveaux et la largeur d'adresse physique CPUID, clone la racine active et teste traduction des mappings kernel/Limine/pile/HHDM, map/unmap sur un PML4 slot libre et bits RW/US/NX.
-- Les sous-tables Limine héritées sont partagées mais leurs branches ne peuvent être modifiées/libérées par le prototype. Les branches nouvelles sont suivies comme propriété VMM et nettoyées dans le test.
-- Le clone de tables est inactif : aucun chargement CR3, aucune invalidation TLB, aucun changement des mappings actifs Limine/kernel/HHDM. Le test restitue ses pages et vérifie le compteur PMM.
+- Prototype VMM : lit CR3, vérifie le mode quatre niveaux et la largeur d'adresse physique CPUID, copie récursivement la hiérarchie active dans des pages de tables allouées par OurOS, puis teste traduction des mappings kernel/Limine/pile/HHDM/IDT/GDT et map/unmap dans la racine indépendante.
+- La racine et toutes les tables intermédiaires sont suivies dans la liste de propriété et vérifiées comme occupées dans le PMM; les pages de données feuille gardent leur propriétaire d'origine. Une page utilisée comme table est refusée comme cible de mapping feuille. Le test modifie l'arbre indépendant et vérifie que la table active reste inchangée.
+- La nouvelle racine est conservée inactive après le test : aucun chargement CR3, aucune invalidation TLB, aucun changement des mappings actifs Limine/kernel/HHDM. Les allocations temporaires sont rendues et les statistiques PMM vérifiées. Les deux smoke tests QEMU 256 Mio et 512 Mio passent; la racine suit 10 pages de tables au démarrage BIOS/q35 observé.
 
 ## Vérification bitmap/kernel observée dans QEMU
 

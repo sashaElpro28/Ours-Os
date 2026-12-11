@@ -132,6 +132,10 @@ __attribute__((noreturn)) void kernel_main(void) {
     if (!page_allocator_get_info(&allocator_info)) {
         kernel_panic("could not read physical page allocator statistics");
     }
+    uint64_t inactive_root_physical, owned_table_pages;
+    if (!vmm_get_inactive_root(&inactive_root_physical, &owned_table_pages)) {
+        kernel_panic("inactive VMM root was not retained after self-test");
+    }
 
     (void)limine_requests_start;
     (void)limine_requests_end;
@@ -171,9 +175,14 @@ __attribute__((noreturn)) void kernel_main(void) {
     serial_write("-");
     serial_write_hex64(kernel_physical_end);
     serial_write_line("");
+    serial_write("[vmm] inactive owned PML4 at physical ");
+    serial_write_hex64(inactive_root_physical);
+    serial_write(", table pages=");
+    serial_write_u64(owned_table_pages);
+    serial_write_line("");
     serial_log(SERIAL_LOG_INFO, "bitmap verified disjoint from kernel and Limine-reserved regions");
     serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed");
-    serial_log(SERIAL_LOG_INFO, "inactive VMM clone, shared-mapping protection, translation, RW/US permissions, conditional NX, and cleanup tests passed");
+    serial_log(SERIAL_LOG_INFO, "inactive VMM owned-root, mapping independence, translation, RW/US permissions, conditional NX, and cleanup tests passed");
     serial_write_line("[boot] kernel initialization complete; idle loop entered");
 
     for (;;) {

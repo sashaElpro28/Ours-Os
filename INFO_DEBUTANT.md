@@ -16,9 +16,9 @@ OurOS vise les processeurs x86-64, ceux qu'on trouve dans la plupart des PC. Son
 - Le kernel lit et vérifie la carte mémoire fournie par Limine.
 - Le **PMM** (gestionnaire de mémoire physique) réserve des pages de RAM de 4 Kio, peut les donner puis les récupérer, et refuse notamment les doubles libérations.
 - Un bitmap suit les pages : chaque petit bit correspond à une page physique. Une page réservée est marquée occupée.
-- Le **VMM** (gestionnaire de mémoire virtuelle) commence à être préparé. Il lit la racine de tables de pages de Limine, en fait une copie dans une page à lui, puis teste des mappings dans une partie vide.
-- Les tests vérifient que le clone garde les traductions du kernel, de la pile, des données Limine et du HHDM. Ils testent aussi les permissions lecture seule, écriture, utilisateur et NX quand le processeur les fournit.
-- Le clone reste inactif : OurOS ne remplace pas encore le registre CR3. Les mappings utilisés pour continuer à exécuter le kernel restent donc ceux de Limine.
+- Le **VMM** (gestionnaire de mémoire virtuelle) a une première racine indépendante : il copie toutes les tables de Limine dans des pages réservées par OurOS, tout en gardant leurs mappings. Il teste les traductions et des mappings temporaires dans cette copie.
+- Les tests vérifient que le clone garde les traductions du kernel, de la pile, des données Limine, du HHDM et des tables IDT/GDT. Ils vérifient aussi que chaque page de table est bien possédée par OurOS, qu'une page de table ne peut pas être utilisée comme donnée, et ils testent les permissions lecture seule, écriture, utilisateur et NX quand le processeur les fournit.
+- La nouvelle racine indépendante reste gardée en mémoire après les tests, mais elle reste inactive : OurOS ne remplace pas encore le registre CR3. Le processeur continue d'utiliser les mappings actifs de Limine.
 
 Les tests QEMU actuellement conservés sont les configurations à **256 Mio** et **512 Mio**. À 256 Mio, le test PMM essaie réellement toutes les pages disponibles. À 512 Mio, il vérifie qu'une demande trop grande échoue sans abîmer les statistiques.
 
@@ -72,7 +72,7 @@ Un test réussi affiche `QEMU smoke test passed` et les messages du kernel termi
 
 ## Ce qu'il reste à faire
 
-1. Construire des tables possédées entièrement par OurOS et préciser comment conserver les mappings nécessaires. Le prototype vérifie déjà que les sous-tables partagées avec Limine ne sont pas modifiées.
+1. Continuer l'audit de la racine indépendante : vérifier ses règles de propriété, ses mappings et son nettoyage pour des machines/configurations plus variées.
 2. Ajouter des tests plus poussés pour chaque droit mémoire et vérifier les résultats avec le processeur, pas uniquement en inspectant les bits des tables.
 3. Ajouter l'invalidation du cache de traductions (TLB), puis préparer une bascule CR3 réversible. Ne pas activer la nouvelle racine tant que les tests et la procédure de retour ne sont pas prêts.
 4. Ajouter les interruptions matérielles, le timer et un ordonnanceur pour exécuter plusieurs tâches.
@@ -91,15 +91,15 @@ Lis d'abord INFO_DEBUTANT.md, INFO.md, docs/PMM_AUDIT.md et docs/VMM_BOOTSTRAP.m
 puis examine le code actuel avant de le modifier. Le PMM et ses audits sont
 dans des commits distincts; consulte git log pour repérer les derniers jalons VMM.
 
-État : Limine/PMM démarrent sous QEMU. Le prototype VMM clone le PML4 actif,
-partage les sous-tables de Limine, interdit de modifier les branches partagées,
-et teste map/unmap/traduction ainsi que les bits RW, US et NX sur un slot vide.
-La racine clonée n'est jamais chargée dans CR3.
+État : Limine/PMM démarrent sous QEMU. Le prototype VMM copie récursivement le
+PML4 et ses tables dans des pages dont OurOS suit la propriété. Il teste les
+traductions kernel/Limine/pile/HHDM, map/unmap et droits RW/US/NX. La nouvelle
+racine n'est jamais chargée dans CR3.
 
 Continue prudemment le VMM. Ne charge pas une autre racine dans CR3 dans cette
-étape. Avant toute bascule, définis la propriété de chaque table, construis une
-racine entièrement possédée par OurOS, conserve et teste les mappings du kernel,
-de la pile, de l'IDT, des données Limine et du HHDM, puis prépare une bascule
+étape. Avant toute bascule, revalide la propriété de chaque table, les limites
+de la copie et le nettoyage, conserve et teste les mappings du kernel, de la
+pile, de l'IDT, des données Limine et du HHDM, puis prépare une bascule
 réversible avec une récupération vérifiable. Ne retire pas ces protections.
 
 Conserve Limine, C17, le mode freestanding, les tests existants et les deux

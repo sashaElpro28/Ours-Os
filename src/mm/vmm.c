@@ -12,7 +12,7 @@
 #define USER_ACCESS (1ull << 2)
 #define HUGE_PAGE (1ull << 7)
 #define NO_EXECUTE (1ull << 63)
-#define OWNED_TABLE_CAPACITY 512u
+#define OWNED_TABLE_CAPACITY 4096u
 
 struct vmm_state {
     uint64_t *root;
@@ -133,6 +133,56 @@ static void forget_owned_table(uint64_t physical) {
     }
 }
 
+static void release_owned_children(uint64_t *table, unsigned level) {
+    if (level <= 1u) return;
+    for (uint64_t i = 0; i < PAGE_ENTRIES; ++i) {
+        const uint64_t entry = table[i];
+        if ((entry & PRESENT) == 0u || (entry & HUGE_PAGE) != 0u) continue;
+        const uint64_t child_physical = entry & state.physical_address_mask;
+        if (!owned_table(child_physical)) continue;
+        uint64_t *child = mapped_physical_page(child_physical);
+        if (child != 0) release_owned_children(child, level - 1u);
+        table[i] = 0u;
+        forget_owned_table(child_physical);
+    }
+}
+
+static bool clone_page_table(uint64_t source_physical, unsigned level,
+                             const uint64_t *ancestors, unsigned ancestor_count,
+                             uint64_t *target_physical) {
+    if (level == 0u || level > 3u || target_physical == 0) return false;
+    for (unsigned i = 0; i < ancestor_count; ++i) {
+        if (ancestors[i] == source_physical) return false; /* Reject recursive/cyclic trees. */
+    }
+    uint64_t *source = mapped_physical_page(source_physical);
+    uint64_t *target;
+    if (source == 0 || !allocate_table(&target, target_physical)) return false;
+    uint64_t next_ancestors[4];
+    if (ancestor_count >= 4u) {
+        release_owned_children(target, level);
+        forget_owned_table(*target_physical);
+        return false;
+    }
+    for (unsigned i = 0; i < ancestor_count; ++i) next_ancestors[i] = ancestors[i];
+    next_ancestors[ancestor_count] = source_physical;
+
+    for (uint64_t i = 0; i < PAGE_ENTRIES; ++i) {
+        const uint64_t entry = source[i];
+        target[i] = entry;
+        if ((entry & PRESENT) == 0u || level == 1u || (entry & HUGE_PAGE) != 0u) continue;
+
+        uint64_t child_physical;
+        if (!clone_page_table(entry & state.physical_address_mask, level - 1u,
+                              next_ancestors, ancestor_count + 1u, &child_physical)) {
+            release_owned_children(target, level);
+            forget_owned_table(*target_physical);
+            return false;
+        }
+        target[i] = (entry & ~state.physical_address_mask) | child_physical;
+    }
+    return true;
+}
+
 static uint16_t index_at(uint64_t address, unsigned shift) {
     return (uint16_t)((address >> shift) & 0x1ffu);
 }
@@ -154,6 +204,7 @@ static bool map_page(uint64_t virtual_address, uint64_t physical_address,
         (physical_address & ~state.physical_address_mask) != 0u ||
         (flags & ~(VMM_MAP_WRITABLE | VMM_MAP_USER | VMM_MAP_EXECUTABLE)) != 0u ||
         ((flags & VMM_MAP_EXECUTABLE) == 0u && !state.nxe_enabled) ||
+        owned_table(physical_address) ||
         !memory_map_page_is_usable(physical_address / 4096u)) {
         return false;
     }
@@ -271,6 +322,59 @@ static bool translate(uint64_t virtual_address, uint64_t *physical_address) {
     return translate_root(state.root, virtual_address, physical_address);
 }
 
+struct descriptor_table_register {
+    uint16_t limit;
+    uint64_t base;
+} __attribute__((packed));
+
+static bool descriptor_range_preserved(uint64_t base, uint16_t limit) {
+    if (!canonical(base) || add_overflows(base, (uint64_t)limit)) return false;
+    const uint64_t end = base + (uint64_t)limit;
+    const uint64_t first_page = base & ~0xfffull;
+    const uint64_t last_page = end & ~0xfffull;
+    for (uint64_t page = first_page;; page += 4096u) {
+        uint64_t active_physical, clone_physical;
+        if (!translate_root(state.active_root, page, &active_physical) ||
+            !translate(page, &clone_physical) ||
+            active_physical != clone_physical) {
+            return false;
+        }
+        if (page == last_page) break;
+    }
+    return true;
+}
+
+static bool descriptor_tables_preserved(void) {
+    struct descriptor_table_register idtr, gdtr;
+    __asm__ volatile("sidt %0" : "=m"(idtr));
+    __asm__ volatile("sgdt %0" : "=m"(gdtr));
+    return idtr.limit >= 0x1ffu &&
+        descriptor_range_preserved(idtr.base, idtr.limit) &&
+        descriptor_range_preserved(gdtr.base, gdtr.limit);
+}
+
+static bool validate_owned_hierarchy(uint64_t *table, unsigned level,
+                                     uint64_t *reachable_tables) {
+    if (table == 0 || reachable_tables == 0 || level == 0u || level > 4u) return false;
+    if (level == 4u) {
+        if (table != state.root || !owned_table(state.root_physical) ||
+            !phys_page_is_used(state.root_physical)) return false;
+        ++*reachable_tables;
+    }
+    if (level == 1u) return true;
+    for (uint64_t i = 0; i < PAGE_ENTRIES; ++i) {
+        const uint64_t entry = table[i];
+        if ((entry & PRESENT) == 0u || (entry & HUGE_PAGE) != 0u) continue;
+        const uint64_t child_physical = entry & state.physical_address_mask;
+        if (!owned_table(child_physical) || !phys_page_is_used(child_physical)) return false;
+        uint64_t *child = mapped_physical_page(child_physical);
+        if (child == 0) return false;
+        ++*reachable_tables;
+        if (!validate_owned_hierarchy(child, level - 1u, reachable_tables)) return false;
+    }
+    return true;
+}
+
 static bool unmap_page(uint64_t virtual_address, uint64_t *physical_address) {
     if (!canonical(virtual_address) || (virtual_address & 0xfffu) != 0u ||
         physical_address == 0) return false;
@@ -335,17 +439,30 @@ bool vmm_prepare(uint64_t hhdm_offset) {
     const uint64_t active_root_physical = cr3 & mask;
     uint64_t *active_root = mapped_physical_page(active_root_physical);
     if (active_root == 0) return false;
-    if (!phys_page_alloc(&state.root_physical)) return false;
-    if ((state.root_physical & ~state.physical_address_mask) != 0u) {
-        (void)phys_page_free(state.root_physical);
-        return false;
+    if (!allocate_table(&state.root, &state.root_physical)) return false;
+    for (uint64_t i = 0; i < PAGE_ENTRIES; ++i) {
+        const uint64_t entry = active_root[i];
+        state.root[i] = entry;
+        if ((entry & PRESENT) == 0u) continue;
+        if ((entry & HUGE_PAGE) != 0u) {
+            release_owned_children(state.root, 4u);
+            forget_owned_table(state.root_physical);
+            state.root = 0;
+            state.root_physical = 0;
+            return false;
+        }
+        uint64_t ancestors[1] = { active_root_physical };
+        uint64_t child_physical;
+        if (!clone_page_table(entry & state.physical_address_mask, 3u,
+                              ancestors, 1u, &child_physical)) {
+            release_owned_children(state.root, 4u);
+            forget_owned_table(state.root_physical);
+            state.root = 0;
+            state.root_physical = 0;
+            return false;
+        }
+        state.root[i] = (entry & ~state.physical_address_mask) | child_physical;
     }
-    state.root = mapped_physical_page(state.root_physical);
-    if (state.root == 0) {
-        (void)phys_page_free(state.root_physical);
-        return false;
-    }
-    for (uint64_t i = 0; i < PAGE_ENTRIES; ++i) state.root[i] = active_root[i];
     state.active_root = active_root;
     state.initialized = true;
     return true;
@@ -354,6 +471,12 @@ bool vmm_prepare(uint64_t hhdm_offset) {
 bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
                    uint64_t limine_virtual, uint64_t stack_virtual) {
     if (!state.initialized) { serial_log(SERIAL_LOG_ERROR, "VMM test: state not initialized"); return false; }
+    uint64_t reachable_tables = 0u;
+    if (!validate_owned_hierarchy(state.root, 4u, &reachable_tables) ||
+        reachable_tables != state.owned_count) {
+        serial_log(SERIAL_LOG_ERROR, "VMM test: page-table ownership tree is incomplete");
+        return false;
+    }
     struct page_allocator_info before, after;
     if (!page_allocator_get_info(&before)) { serial_log(SERIAL_LOG_ERROR, "VMM test: PMM stats unavailable"); return false; }
 
@@ -376,6 +499,10 @@ bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
         active_physical != before.bitmap_physical_address ||
         !translate(bitmap_hhdm, &clone_physical) || clone_physical != active_physical) {
         serial_log(SERIAL_LOG_ERROR, "VMM test: HHDM mapping was not preserved");
+        return false;
+    }
+    if (!descriptor_tables_preserved()) {
+        serial_log(SERIAL_LOG_ERROR, "VMM test: IDT or GDT mapping was not preserved");
         return false;
     }
 
@@ -405,10 +532,15 @@ bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
         }
     }
     if (!found_shared_hole ||
-        map_page(shared_candidate, backing_page, VMM_MAP_EXECUTABLE) ||
-        unmap_page(kernel_virtual, &removed) ||
-        !translate(kernel_virtual, &translated) || translated != kernel_physical) {
-        serial_log(SERIAL_LOG_ERROR, "VMM test: shared Limine subtree was mutable");
+        translate_root(state.active_root, shared_candidate, &translated) ||
+        !map_page(shared_candidate, backing_page, VMM_MAP_EXECUTABLE) ||
+        !translate(shared_candidate, &translated) || translated != backing_page ||
+        translate_root(state.active_root, shared_candidate, &translated) ||
+        !unmap_page(shared_candidate, &removed) || removed != backing_page ||
+        translate(shared_candidate, &translated) ||
+        !translate_root(state.active_root, kernel_virtual, &translated) ||
+        translated != kernel_physical) {
+        serial_log(SERIAL_LOG_ERROR, "VMM test: independent root altered an active mapping");
         (void)phys_page_free(backing_page);
         return false;
     }
@@ -468,28 +600,30 @@ bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
             !unmap_page(virtual_address, &removed);
         if (!passed) serial_log(SERIAL_LOG_ERROR, "VMM test: unmap left mapping present");
     }
+    if (passed) {
+        passed = !map_page(virtual_address, state.root_physical, mapping_flags);
+        if (!passed) serial_log(SERIAL_LOG_ERROR, "VMM test: page-table page accepted as a leaf mapping");
+    }
 
     /* A failed assertion must not strand the test mapping or pages. */
     if (state.root[pml4_slot] != 0u) {
         uint64_t ignored;
         (void)unmap_page(virtual_address, &ignored);
     }
-    for (uint64_t i = 0; i < state.owned_count; ) {
-        const uint64_t owned = state.owned_tables[i];
-        forget_owned_table(owned);
-    }
     const bool backing_owned = phys_page_is_used(backing_page);
     const bool backing_released = backing_owned && phys_page_free(backing_page);
-    const bool root_released = phys_page_free(state.root_physical);
     const bool stats_valid = page_allocator_get_info(&after) &&
-        before.free_pages != UINT64_MAX && after.free_pages == before.free_pages + 1u;
-    if (!backing_released || !root_released || !stats_valid) {
+        after.free_pages == before.free_pages && state.owned_count == reachable_tables;
+    if (!backing_released || !stats_valid) {
         serial_log(SERIAL_LOG_ERROR, "VMM test: cleanup or PMM accounting failed");
         return false;
     }
-    state.root = 0;
-    state.active_root = 0;
-    state.root_physical = 0;
-    state.initialized = false;
     return passed;
+}
+
+bool vmm_get_inactive_root(uint64_t *root_physical, uint64_t *owned_table_pages) {
+    if (!state.initialized || root_physical == 0 || owned_table_pages == 0) return false;
+    *root_physical = state.root_physical;
+    *owned_table_pages = state.owned_count;
+    return true;
 }
