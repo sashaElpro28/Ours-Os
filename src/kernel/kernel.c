@@ -7,9 +7,14 @@
 #include "../arch/x86_64/pic.h"
 #include "../arch/x86_64/pit.h"
 #include "../arch/x86_64/keyboard.h"
+#include "../arch/x86_64/mouse.h"
+#include "../arch/x86_64/gdt.h"
+#include "../arch/x86_64/usermode.h"
 #include "../kernel/task.h"
 #include "../kernel/scheduler.h"
 #include "../kernel/shell.h"
+#include "../kernel/window.h"
+#include "../kernel/desktop.h"
 #include "../drivers/video.h"
 #include "../arch/x86_64/ata.h"
 #include "../fs/fat.h"
@@ -176,6 +181,12 @@ __attribute__((noreturn)) void kernel_main(void) {
     idt_reload();
     serial_write_line("[boot] VMM activated (CR3 switched to owned root)");
 
+    /* --- GDT avec segments utilisateur (anneau 3) --- */
+    if (!gdt_init()) {
+        kernel_panic("GDT initialization failed");
+    }
+    serial_write_line("[boot] GDT initialized (kernel + user segments)");
+
     /* --- Disque ATA + système de fichiers FAT --- */
     if (!ata_init()) {
         serial_write_line("[warn] ATA init failed");
@@ -292,16 +303,27 @@ __attribute__((noreturn)) void kernel_main(void) {
         framebuffer_request.response->framebuffer_count > 0) {
         if (video_init(framebuffer_request.response)) {
             serial_write_line("[boot] framebuffer initialisé (graphisme actif)");
-            video_clear(0x00222244);
-            video_draw_title_bar("OurOS x86-64", 0xFFFFFF, 0x004488);
-            video_draw_string(40, 60, "Bienvenue sur OurOS !", 0xFFFFFF, 0xFFFFFFFFu);
-            video_draw_string(40, 80, "Multitâche + Graphisme", 0x00FF00, 0xFFFFFFFFu);
         } else {
             serial_write_line("[warn] framebuffer detection failed");
         }
     } else {
         serial_write_line("[info] aucun framebuffer Limine (mode texte uniquement)");
     }
+
+    /* --- Initialisation de la souris PS/2 --- */
+    if (!mouse_init()) {
+        serial_write_line("[warn] souris PS/2 initialization failed");
+    } else {
+        serial_write_line("[boot] souris PS/2 initialisé (IRQ 12)");
+    }
+
+    /* --- Bureau et gestionnaire de fenêtres --- */
+    desktop_init();
+    window_system_init();
+
+    /* Crée une fenêtre de démonstration. */
+    window_create(100u, 80u, 300u, 200u, "Bienvenue sur OurOS");
+    window_create(450u, 120u, 250u, 150u, "Terminal");
 
     (void)limine_requests_start;
     (void)limine_requests_end;
@@ -350,11 +372,48 @@ __attribute__((noreturn)) void kernel_main(void) {
     serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed");
     serial_log(SERIAL_LOG_INFO, "inactive VMM owned-root, CR3 switch readiness, mapping independence, translation, RW/US permissions, conditional NX, and cleanup tests passed");
 
-    /* --- Boucle principale : shell interactif --- */
-    serial_write_line("[boot] kernel initialization complete; starting shell");
+    /* --- Boucle principale : interface graphique --- */
+    serial_write_line("[boot] kernel initialization complete; starting GUI");
 
     /* Active les interruptions (les masques PIC sont déjà configurés). */
     __asm__ volatile ("sti");
 
-    shell_start();
+    /* Boucle principale de l'interface graphique. */
+    for (;;) {
+        __asm__ volatile ("hlt");
+
+        /* Gère les événements clavier. */
+        while (keyboard_has_scancode()) {
+            uint8_t scancode = keyboard_read_scancode();
+            if ((scancode & 0x80u) == 0u) {
+                /* Touche pressée - ignorer pour l'instant (shell textuel désactivé). */
+            }
+        }
+
+        /* Gère les événements souris. */
+        while (mouse_has_event()) {
+            struct mouse_event ev;
+            if (mouse_read(&ev)) {
+                cursor_x += ev.dx;
+                cursor_y += ev.dy;
+
+                /* Clamp dans les limites de l'écran. */
+                if (cursor_x < 0) cursor_x = 0;
+                if (cursor_y < 0) cursor_y = 0;
+                if (cursor_x > 639) cursor_x = 639;
+                if (cursor_y > 479) cursor_y = 479;
+
+                /* Gère les clics souris. */
+                if (ev.buttons & 0x01u) {  /* Clic gauche. */
+                    if (!window_handle_click((uint64_t)cursor_x, (uint64_t)cursor_y, ev.buttons)) {
+                        desktop_handle_click((uint64_t)cursor_x, (uint64_t)cursor_y);
+                    }
+                }
+            }
+        }
+
+        /* Redessine l'interface graphique. */
+        desktop_render();
+        window_render_all();
+    }
 }

@@ -117,6 +117,11 @@ static void shell_process_command(void) {
         for (;;) {
             cpu_halt();
         }
+    } else if (shell_strcmp(shell_line, "usermode")) {
+        shell_print_line("Bascule en mode utilisateur (anneau 3)...");
+        shell_print_line("Appel système SYSCALL_ENTER_USER");
+        /* L'utilisateur doit appeler int 0x80 avec eax=5 depuis son propre code. */
+        shell_print_line("Utilisez int 0x80, eax=5 depuis un programme utilisateur.");
     } else {
         shell_print("Commande inconnue: ");
         shell_print(shell_line);

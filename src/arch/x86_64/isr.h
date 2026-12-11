@@ -46,5 +46,6 @@ uint64_t isr_get_ticks(void);
 #define SYSCALL_EXIT 2u
 #define SYSCALL_GET_TICK 3u
 #define SYSCALL_CLEAR_SCREEN 4u
+#define SYSCALL_ENTER_USER 5u
 
 #endif

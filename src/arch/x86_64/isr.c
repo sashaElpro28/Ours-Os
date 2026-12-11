@@ -5,6 +5,7 @@
 #include "pic.h"
 #include "serial.h"
 #include "cpu.h"
+#include "usermode.h"
 
 #include <stdint.h>
 
@@ -86,6 +87,18 @@ void isr_syscall_handler(uint8_t num, uint64_t *regs) {
             /* Placeholder pour le pilote vidéo (graphisme). */
             ret = 0u;
             break;
+
+        case SYSCALL_ENTER_USER: {
+            /* arg1 = entry_point (rsi), arg2 = user_stack (rdi). */
+            void *entry = (void *)(uintptr_t)regs[3];
+            uint64_t ustack = regs[4];
+            if (entry != 0 && ustack != 0u) {
+                /* Bascule en mode utilisateur (ne retourne pas). */
+                enter_user_mode(entry, ustack);
+            }
+            ret = 0u;
+            break;
+        }
 
         default:
             ret = 0u;
