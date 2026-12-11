@@ -30,7 +30,7 @@ $expected = if ($ExpectException) {
     @('[boot] CPU exception IDT installed', '[PANIC] CPU exception: invalid opcode', '[PANIC] vector: 0x06')
 } else {
     if ($contents.Contains('[PANIC]')) { throw "Kernel panicked. Serial output:`n$contents" }
-    @('[INFO] serial logger initialized', '[DEBUG] formatter self-check: 42 0x000000000000002a', '[boot] CPU exception IDT installed', '[boot] Limine protocol and 64 KiB stack verified', '[boot] four-level x86-64 paging verified', '[INFO] Limine physical memory map validated', '[INFO] memory-map overflow, alignment, and overlap tests passed', '[mem] fully usable pages:', '[INFO] bitmap verified disjoint from kernel and Limine-reserved regions', '[INFO] PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed', '[boot] kernel initialization complete; idle loop entered')
+    @('[INFO] serial logger initialized', '[DEBUG] formatter self-check: 42 0x000000000000002a', '[boot] Limine protocol and 64 KiB stack verified', '[boot] four-level x86-64 paging verified', '[INFO] Limine physical memory map validated', '[INFO] memory-map overflow, alignment, and overlap tests passed', '[mem] fully usable pages:', '[INFO] bitmap verified disjoint from kernel and Limine-reserved regions', '[INFO] PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed', '[INFO] inactive VMM clone, map, translation, collision, unmap, and cleanup tests passed', '[boot] kernel initialization complete; idle loop entered')
 }
 $missing = @($expected | Where-Object { -not $contents.Contains($_) })
 if ($missing.Length -ne 0) {

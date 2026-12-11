@@ -5,6 +5,7 @@
 #include "../mm/memory_map_test.h"
 #include "../mm/page_allocator.h"
 #include "../mm/page_allocator_test.h"
+#include "../mm/vmm.h"
 
 #include <stdint.h>
 
@@ -117,6 +118,13 @@ __attribute__((noreturn)) void kernel_main(void) {
         kernel_panic("physical page allocator self-test failed");
     }
 
+    if (!vmm_prepare(hhdm_request.response->offset)) {
+        kernel_panic("could not prepare an inactive clone of Limine page tables");
+    }
+    if (!vmm_self_test()) {
+        kernel_panic("inactive four-level page table self-test failed");
+    }
+
     struct page_allocator_info allocator_info;
     if (!page_allocator_get_info(&allocator_info)) {
         kernel_panic("could not read physical page allocator statistics");
@@ -162,6 +170,7 @@ __attribute__((noreturn)) void kernel_main(void) {
     serial_write_line("");
     serial_log(SERIAL_LOG_INFO, "bitmap verified disjoint from kernel and Limine-reserved regions");
     serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed");
+    serial_log(SERIAL_LOG_INFO, "inactive VMM clone, map, translation, collision, unmap, and cleanup tests passed");
     serial_write_line("[boot] kernel initialization complete; idle loop entered");
 
     for (;;) {

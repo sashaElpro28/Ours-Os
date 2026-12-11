@@ -16,6 +16,8 @@ Mise à jour : 11 décembre 2026. C’est la base stable à enregistrer avant le
 - Conversion physique vers HHDM disponible pour préparer le futur VMM.
 - À 256 MiB, le test d’exhaustion alloue toutes les pages libres, confirme l’échec propre d’une allocation supplémentaire, puis libère tout et vérifie le compteur initial. Sur les VM ayant plus de 65 536 pages libres, il ne teste qu’une demande supérieure au disponible.
 - Teste également qu’une libération multi-pages partiellement invalide ne modifie aucun des autres bits de la plage.
+- Prototype VMM : lit CR3, vérifie le mode quatre niveaux et la largeur d'adresse physique CPUID, clone la racine active dans une page PMM et teste map/traduction/conflit/unmap sur un PML4 slot libre.
+- Le clone de tables est inactif : aucun chargement CR3, aucune invalidation TLB, aucun changement des mappings actifs Limine/kernel/HHDM. Le test restitue ses pages et vérifie le compteur PMM.
 
 ## Vérification bitmap/kernel observée dans QEMU
 
@@ -62,7 +64,7 @@ Ou `make smoke` depuis MSYS2. L’image de test utilise 256 MiB et une limite de
 - Pages allouées non effacées automatiquement ; pas de compteur par zone, NUMA, buddy allocator, DMA, mémoire haute ou reclamation ACPI.
 - La taille du bitmap dépend de l'endpoint `USABLE` le plus élevé, qui peut dépasser largement la quantité de RAM installée dans une carte clairsemée.
 - Le PMM ne gère pas encore la concurrence; `pmm_phys_to_hhdm()` n'est pas adapté aux pages réservées des tables actives Limine. Voir [docs/PMM_AUDIT.md](docs/PMM_AUDIT.md) avant de commencer le VMM.
-- Le VMM n’a pas encore ses propres tables de pages et ne fait pas encore map/unmap ni permissions. Le kernel utilise toujours les mappings/CR3 préparés par Limine.
+- Le prototype inactif de tables VMM existe, mais il n'y a pas encore de bascule CR3, de changement effectif de mapping, de permissions configurables, de protection NX/US, de page faults VMM ni d'invalidation TLB. Le kernel utilise toujours les mappings/CR3 préparés par Limine.
 - L’IDT n’utilise pas d’IST dédiée ; le double fault causé par une pile invalide n’est pas garanti récupérable.
 - Tests faits uniquement sous QEMU BIOS/q35. Démarrage UEFI et matériel physique non vérifiés.
 

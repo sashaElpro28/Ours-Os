@@ -45,6 +45,7 @@ $sources = @(
     @{ Path = 'src\mm\memory_map_test.c'; Name = 'memory-map-test.o'; Flags = @() },
     @{ Path = 'src\mm\page_allocator.c'; Name = 'page-allocator.o'; Flags = @() },
     @{ Path = 'src\mm\page_allocator_test.c'; Name = 'page-allocator-test.o'; Flags = @() },
+    @{ Path = 'src\mm\vmm.c'; Name = 'vmm.o'; Flags = @() },
     @{ Path = 'src\kernel\serial.c'; Name = 'serial.o'; Flags = @() },
     @{ Path = 'src\kernel\panic.c'; Name = 'panic.o'; Flags = @() }
 )
