@@ -61,6 +61,7 @@ $sources = @(
     @{ Path = 'src\kernel\shell.c'; Name = 'shell.o'; Flags = @() },
     @{ Path = 'src\kernel\window.c'; Name = 'window.o'; Flags = @() },
     @{ Path = 'src\kernel\desktop.c'; Name = 'desktop.o'; Flags = @() },
+    @{ Path = 'src\kernel\taskbar.c'; Name = 'taskbar.o'; Flags = @() },
     @{ Path = 'src\mm\memory_map.c'; Name = 'memory-map.o'; Flags = @() },
     @{ Path = 'src\mm\memory_map_test.c'; Name = 'memory-map-test.o'; Flags = @() },
     @{ Path = 'src\mm\page_allocator.c'; Name = 'page-allocator.o'; Flags = @() },

@@ -15,6 +15,7 @@
 #include "../kernel/shell.h"
 #include "../kernel/window.h"
 #include "../kernel/desktop.h"
+#include "../kernel/taskbar.h"
 #include "../drivers/video.h"
 #include "../arch/x86_64/ata.h"
 #include "../fs/fat.h"
@@ -317,9 +318,10 @@ __attribute__((noreturn)) void kernel_main(void) {
         serial_write_line("[boot] souris PS/2 initialisé (IRQ 12)");
     }
 
-    /* --- Bureau et gestionnaire de fenêtres --- */
+    /* --- Bureau, fenêtres et barre des tâches --- */
     desktop_init();
     window_system_init();
+    taskbar_init();
 
     /* Crée une fenêtre de démonstration. */
     window_create(100u, 80u, 300u, 200u, "Bienvenue sur OurOS");
@@ -405,7 +407,8 @@ __attribute__((noreturn)) void kernel_main(void) {
 
                 /* Gère les clics souris. */
                 if (ev.buttons & 0x01u) {  /* Clic gauche. */
-                    if (!window_handle_click((uint64_t)cursor_x, (uint64_t)cursor_y, ev.buttons)) {
+                    if (!taskbar_handle_click((uint64_t)cursor_x, (uint64_t)cursor_y) &&
+                        !window_handle_click((uint64_t)cursor_x, (uint64_t)cursor_y, ev.buttons)) {
                         desktop_handle_click((uint64_t)cursor_x, (uint64_t)cursor_y);
                     }
                 }
@@ -415,5 +418,6 @@ __attribute__((noreturn)) void kernel_main(void) {
         /* Redessine l'interface graphique. */
         desktop_render();
         window_render_all();
+        taskbar_render();
     }
 }
