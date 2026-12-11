@@ -1,0 +1,24 @@
+#ifndef OUR_OS_ARCH_X86_64_CPU_H
+#define OUR_OS_ARCH_X86_64_CPU_H
+
+#include <stdint.h>
+
+static inline void cpu_disable_interrupts(void) {
+    __asm__ volatile ("cli" ::: "memory");
+}
+
+static inline void cpu_halt(void) {
+    __asm__ volatile ("hlt");
+}
+
+static inline void cpu_out8(uint16_t port, uint8_t value) {
+    __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline uint8_t cpu_in8(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+#endif
