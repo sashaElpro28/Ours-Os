@@ -38,6 +38,10 @@ void video_clear(video_color_t color);
 void video_draw_rect(uint64_t x, uint64_t y, uint64_t w, uint64_t h,
                      video_color_t color);
 
+/* Dessine un caractère 8x8. bg == 0xFFFFFFFF = transparent. */
+void video_draw_char(uint64_t x, uint64_t y, char c,
+                     video_color_t fg, video_color_t bg);
+
 /* Dessine une chaîne de caractères simplifiée (police 8x8 intégrée). */
 void video_draw_string(uint64_t x, uint64_t y, const char *text,
                        video_color_t fg, video_color_t bg);

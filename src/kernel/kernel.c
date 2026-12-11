@@ -9,7 +9,10 @@
 #include "../arch/x86_64/keyboard.h"
 #include "../kernel/task.h"
 #include "../kernel/scheduler.h"
+#include "../kernel/shell.h"
 #include "../drivers/video.h"
+#include "../arch/x86_64/ata.h"
+#include "../fs/fat.h"
 #include "../mm/memory_map.h"
 #include "../mm/memory_map_test.h"
 #include "../mm/page_allocator.h"
@@ -60,9 +63,6 @@ static volatile uint64_t limine_requests_end[] = LIMINE_REQUESTS_END_MARKER;
 
 extern char __kernel_start[];
 extern char __kernel_end[];
-
-/* Compteur global pour la démo. */
-static volatile uint64_t demo_counter = 0u;
 
 /* --- Tâches de test pour l'ordonnanceur --- */
 
@@ -166,6 +166,64 @@ __attribute__((noreturn)) void kernel_main(void) {
                        (uint64_t)(uintptr_t)memory_map_request.response,
                        (uint64_t)(uintptr_t)&stack_marker)) {
         kernel_panic("inactive four-level page table and permission self-test failed");
+    }
+
+    /* --- Activer le VMM : bascule CR3 sur notre propre racine --- */
+    uint64_t old_cr3 = vmm_activate();
+    if (old_cr3 == 0u || !vmm_is_active()) {
+        kernel_panic("could not activate owned page-table root (CR3 switch)");
+    }
+    idt_reload();
+    serial_write_line("[boot] VMM activated (CR3 switched to owned root)");
+
+    /* --- Disque ATA + système de fichiers FAT --- */
+    if (!ata_init()) {
+        serial_write_line("[warn] ATA init failed");
+    } else {
+        serial_write_line("[boot] ATA controller initialized");
+        uint8_t boot_sector[ATA_SECTOR_SIZE];
+        if (!ata_read_sectors(fat_drive, 0u, 1u, boot_sector)) {
+            serial_write_line("[warn] could not read boot sector");
+        } else if (!fat_init(boot_sector)) {
+            serial_write_line("[warn] FAT init failed");
+        } else {
+            serial_write("[boot] FAT type: ");
+            serial_write_u64(fat_get_fat_type());
+            serial_write_line("");
+            serial_write("[boot] files found: ");
+            serial_write_u64(fat_get_file_count());
+            serial_write_line("");
+
+            /* Liste les fichiers trouvés sur l'écran graphique. */
+            uint64_t vy = 100u;
+            struct fat_file *files = fat_get_files();
+            uint32_t count = fat_get_file_count();
+            for (uint32_t i = 0; i < count && i < 10u; ++i) {
+                char line[64];
+                uint32_t pos = 0;
+                for (uint32_t j = 0; j < FAT_MAX_FILENAME && files[i].name[j] != '\0'; ++j) {
+                    line[pos++] = files[i].name[j];
+                }
+                bool has_ext = false;
+                for (uint32_t j = 0; j < 3u && files[i].extension[j] != '\0'; ++j) {
+                    if (!has_ext) { line[pos++] = '.'; has_ext = true; }
+                    line[pos++] = files[i].extension[j];
+                }
+                line[pos++] = ' ';
+                line[pos++] = '(';
+                char size_buf[12];
+                uint32_t s = files[i].size;
+                uint32_t slen = 0;
+                if (s == 0u) { size_buf[slen++] = '0'; } else {
+                    while (s > 0u) { size_buf[slen++] = (char)('0' + s % 10u); s /= 10u; }
+                }
+                while (slen > 0u) { line[pos++] = size_buf[--slen]; }
+                line[pos++] = ')';
+                line[pos] = '\0';
+                video_draw_string(40, vy, line, 0xFFFFFF, 0xFFFFFFFFu);
+                vy += 12u;
+            }
+        }
     }
 
     struct page_allocator_info allocator_info;
@@ -292,32 +350,11 @@ __attribute__((noreturn)) void kernel_main(void) {
     serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed");
     serial_log(SERIAL_LOG_INFO, "inactive VMM owned-root, CR3 switch readiness, mapping independence, translation, RW/US permissions, conditional NX, and cleanup tests passed");
 
-    /* --- Boucle principale avec interruptions --- */
-    serial_write_line("[boot] kernel initialization complete; entering main loop");
+    /* --- Boucle principale : shell interactif --- */
+    serial_write_line("[boot] kernel initialization complete; starting shell");
 
     /* Active les interruptions (les masques PIC sont déjà configurés). */
     __asm__ volatile ("sti");
 
-    for (;;) {
-        __asm__ volatile ("hlt");
-
-        demo_counter++;
-
-        /* Affiche le compteur de ticks et vérifie le clavier toutes les itérations. */
-        if ((demo_counter % 100u) == 0u) {
-            serial_write("[tick] ticks=");
-            serial_write_u64(isr_get_ticks());
-            serial_write(" counter=");
-            serial_write_u64(demo_counter);
-            serial_write_line("");
-        }
-
-        /* Traite les touches clavier disponibles. */
-        while (keyboard_has_scancode()) {
-            uint8_t scancode = keyboard_read_scancode();
-            serial_write("[key] scancode=0x");
-            serial_write_hex64(scancode);
-            serial_write_line("");
-        }
-    }
+    shell_start();
 }

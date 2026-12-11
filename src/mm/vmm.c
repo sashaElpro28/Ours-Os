@@ -707,3 +707,24 @@ bool vmm_get_inactive_root(uint64_t *root_physical, uint64_t *owned_table_pages)
     *owned_table_pages = state.owned_count;
     return true;
 }
+
+uint64_t vmm_activate(void) {
+    if (!state.initialized) {
+        return 0u;
+    }
+
+    uint64_t previous_cr3 = read_cr3();
+
+    /* Interruptions déjà désactivées par l'appelant (kernel_main les gère). */
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(state.root_physical) : "memory");
+
+    state.active_root = state.root;
+    state.active_root_physical = state.root_physical;
+
+    return previous_cr3;
+}
+
+bool vmm_is_active(void) {
+    return state.initialized &&
+        (read_cr3() & state.physical_address_mask) == state.active_root_physical;
+}

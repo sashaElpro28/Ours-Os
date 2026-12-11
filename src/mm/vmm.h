@@ -17,4 +17,10 @@ bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
                    uint64_t limine_virtual, uint64_t stack_virtual);
 bool vmm_get_inactive_root(uint64_t *root_physical, uint64_t *owned_table_pages);
 
+/* Switch CR3 to the owned page-table root. Returns the previous CR3 value. */
+uint64_t vmm_activate(void);
+
+/* Check whether CR3 currently points at the owned root. */
+bool vmm_is_active(void);
+
 #endif
