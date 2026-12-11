@@ -36,6 +36,9 @@ bool memory_map_init(const struct limine_memmap_response *response,
         }
 
         if (entry->type == LIMINE_MEMMAP_USABLE) {
+            if (end > result.max_usable_physical_address) {
+                result.max_usable_physical_address = end;
+            }
             if (add_overflows_u64(result.usable_bytes, entry->length)) {
                 return false;
             }
@@ -70,7 +73,9 @@ bool memory_map_init(const struct limine_memmap_response *response,
         }
     }
 
-    if (result.max_physical_address == 0u || result.usable_full_pages == 0u) {
+    if (result.max_physical_address == 0u ||
+        result.max_usable_physical_address == 0u ||
+        result.usable_full_pages == 0u) {
         return false;
     }
 

@@ -42,6 +42,7 @@ $sources = @(
     @{ Path = 'src\arch\x86_64\exceptions.c'; Name = 'exceptions.o'; Flags = @() },
     @{ Path = 'src\kernel\kernel.c'; Name = 'kernel.o'; Flags = @() },
     @{ Path = 'src\mm\memory_map.c'; Name = 'memory-map.o'; Flags = @() },
+    @{ Path = 'src\mm\memory_map_test.c'; Name = 'memory-map-test.o'; Flags = @() },
     @{ Path = 'src\mm\page_allocator.c'; Name = 'page-allocator.o'; Flags = @() },
     @{ Path = 'src\mm\page_allocator_test.c'; Name = 'page-allocator-test.o'; Flags = @() },
     @{ Path = 'src\kernel\serial.c'; Name = 'serial.o'; Flags = @() },

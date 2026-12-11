@@ -145,7 +145,8 @@ bool page_allocator_init(uint64_t hhdm_offset,
         return false;
     }
 
-    const uint64_t page_count = div_round_up(summary.max_physical_address,
+    /* Reserved MMIO holes can extend far beyond RAM. Only usable PFNs need bits. */
+    const uint64_t page_count = div_round_up(summary.max_usable_physical_address,
                                              PHYS_PAGE_SIZE);
     if (page_count == 0u || add_overflows_u64(page_count, 7u)) {
         return false;
@@ -281,7 +282,9 @@ bool phys_pages_alloc(uint64_t count, uint64_t *physical_address) {
     uint64_t first_page;
     bool found = find_free_run(state.next_hint, state.page_count, count, &first_page);
     if (!found && state.next_hint > 1u) {
-        found = find_free_run(1u, state.next_hint, count, &first_page);
+        /* Scan the full physical range on fallback so a run crossing the hint
+           boundary is not reported as exhausted. */
+        found = find_free_run(1u, state.page_count, count, &first_page);
     }
     if (!found) {
         return false;

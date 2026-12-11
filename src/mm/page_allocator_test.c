@@ -109,9 +109,54 @@ static bool test_contiguous_allocation(struct page_allocator_info initial) {
         return false;
     }
 
+    if (initial.free_pages == UINT64_MAX) {
+        return false;
+    }
     uint64_t sentinel = 0xfeedfacecafebeefull;
     return !phys_pages_alloc(initial.free_pages + 1u, &sentinel) &&
         sentinel == 0xfeedfacecafebeefull;
+}
+
+static bool test_invalid_ranges(struct page_allocator_info before) {
+    uint64_t sentinel = 0xfeedfacecafebeefull;
+    if (phys_pages_alloc(0u, &sentinel) ||
+        phys_pages_alloc(UINT64_MAX, &sentinel) ||
+        phys_pages_free(0u, 1u) ||
+        phys_pages_free(UINT64_MAX & ~(uint64_t)(PHYS_PAGE_SIZE - 1u), 2u) ||
+        phys_page_is_used(0x123u) ||
+        pmm_phys_to_hhdm(UINT64_MAX) != 0 ||
+        sentinel != 0xfeedfacecafebeefull) {
+        return false;
+    }
+
+    struct page_allocator_info after;
+    return page_allocator_get_info(&after) && after.free_pages == before.free_pages;
+}
+
+static bool test_range_free_is_atomic(struct page_allocator_info before) {
+    uint64_t base;
+    if (!phys_pages_alloc(4u, &base) ||
+        !phys_page_free(base + 2u * PHYS_PAGE_SIZE)) {
+        return false;
+    }
+
+    struct page_allocator_info during;
+    if (!page_allocator_get_info(&during) ||
+        during.free_pages != before.free_pages - 3u ||
+        phys_pages_free(base, 4u) ||
+        !phys_page_is_used(base) ||
+        !phys_page_is_used(base + PHYS_PAGE_SIZE) ||
+        phys_page_is_used(base + 2u * PHYS_PAGE_SIZE) ||
+        !phys_page_is_used(base + 3u * PHYS_PAGE_SIZE)) {
+        return false;
+    }
+
+    if (!phys_page_free(base) || !phys_page_free(base + PHYS_PAGE_SIZE) ||
+        !phys_page_free(base + 3u * PHYS_PAGE_SIZE)) {
+        return false;
+    }
+    struct page_allocator_info after;
+    return page_allocator_get_info(&after) && after.free_pages == before.free_pages;
 }
 
 static bool test_reserved_memory_rejected(const struct page_allocator_info *info) {
@@ -144,9 +189,18 @@ static bool test_reserved_memory_rejected(const struct page_allocator_info *info
 
 static bool test_out_of_memory(void) {
     struct page_allocator_info before;
-    if (!page_allocator_get_info(&before) ||
-        before.free_pages > EXHAUSTION_TEST_CAPACITY) {
+    if (!page_allocator_get_info(&before) || before.free_pages == UINT64_MAX) {
         return false;
+    }
+
+    /* On larger machines keep boot tests bounded; the 256 MiB QEMU target
+       still exercises genuine exhaustion using the complete address list. */
+    if (before.free_pages > EXHAUSTION_TEST_CAPACITY) {
+        uint64_t sentinel = 0xfeedfacecafebeefull;
+        struct page_allocator_info after;
+        return !phys_pages_alloc(before.free_pages + 1u, &sentinel) &&
+            sentinel == 0xfeedfacecafebeefull &&
+            page_allocator_get_info(&after) && after.free_pages == before.free_pages;
     }
 
     uint64_t allocated = 0u;
@@ -188,7 +242,9 @@ bool page_allocator_self_test(void) {
 
     return test_reserved_memory_rejected(&info) &&
         test_bitmap_reservation(&info) &&
+        test_invalid_ranges(info) &&
         test_multiple_allocations(info) &&
         test_contiguous_allocation(info) &&
+        test_range_free_is_atomic(info) &&
         test_out_of_memory();
 }

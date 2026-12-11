@@ -2,6 +2,7 @@
 #include "serial.h"
 #include "../arch/x86_64/exceptions.h"
 #include "../mm/memory_map.h"
+#include "../mm/memory_map_test.h"
 #include "../mm/page_allocator.h"
 #include "../mm/page_allocator_test.h"
 
@@ -30,6 +31,13 @@ REQUEST static volatile struct limine_hhdm_request hhdm_request = {
 REQUEST static volatile struct limine_executable_address_request executable_address_request = {
     .id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID,
     .revision = 0
+};
+REQUEST static volatile struct limine_paging_mode_request paging_mode_request = {
+    .id = LIMINE_PAGING_MODE_REQUEST_ID,
+    .revision = 0,
+    .mode = LIMINE_PAGING_MODE_X86_64_4LVL,
+    .max_mode = LIMINE_PAGING_MODE_X86_64_4LVL,
+    .min_mode = LIMINE_PAGING_MODE_X86_64_4LVL
 };
 __attribute__((used, section(".limine_requests_end"), aligned(8)))
 static volatile uint64_t limine_requests_end[] = LIMINE_REQUESTS_END_MARKER;
@@ -68,8 +76,15 @@ __attribute__((noreturn)) void kernel_main(void) {
     }
 
     if (memory_map_request.response == 0 || hhdm_request.response == 0 ||
-        executable_address_request.response == 0) {
+        executable_address_request.response == 0 || paging_mode_request.response == 0) {
         kernel_panic("Limine did not provide the memory map, HHDM, or kernel address");
+    }
+    if (paging_mode_request.response->mode != LIMINE_PAGING_MODE_X86_64_4LVL) {
+        kernel_panic("Limine did not enable the requested four-level paging mode");
+    }
+
+    if (!memory_map_validation_self_test()) {
+        kernel_panic("memory-map overflow, alignment, or overlap tests failed");
     }
 
     struct memory_map_summary memory_summary;
@@ -110,12 +125,17 @@ __attribute__((noreturn)) void kernel_main(void) {
     (void)limine_requests_start;
     (void)limine_requests_end;
     serial_write_line("[boot] Limine protocol and 64 KiB stack verified");
+    serial_write_line("[boot] four-level x86-64 paging verified");
     serial_log(SERIAL_LOG_INFO, "Limine physical memory map validated");
+    serial_log(SERIAL_LOG_INFO, "memory-map overflow, alignment, and overlap tests passed");
     serial_write("[mem] map entries: ");
     serial_write_u64(memory_summary.entry_count);
     serial_write_line("");
     serial_write("[mem] highest physical address: ");
     serial_write_hex64(memory_summary.max_physical_address);
+    serial_write_line("");
+    serial_write("[mem] highest usable physical address: ");
+    serial_write_hex64(memory_summary.max_usable_physical_address);
     serial_write_line("");
     serial_write("[mem] usable bytes: ");
     serial_write_u64(memory_summary.usable_bytes);
@@ -141,7 +161,7 @@ __attribute__((noreturn)) void kernel_main(void) {
     serial_write_hex64(kernel_physical_end);
     serial_write_line("");
     serial_log(SERIAL_LOG_INFO, "bitmap verified disjoint from kernel and Limine-reserved regions");
-    serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and exhaustion tests passed");
+    serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed");
     serial_write_line("[boot] kernel initialization complete; idle loop entered");
 
     for (;;) {

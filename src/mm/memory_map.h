@@ -9,6 +9,7 @@
 struct memory_map_summary {
     uint64_t entry_count;
     uint64_t max_physical_address;
+    uint64_t max_usable_physical_address;
     uint64_t usable_bytes;
     uint64_t usable_full_pages;
     uint64_t reserved_entries;
