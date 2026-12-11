@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 .section .text.boot, "ax"
 .global _start
 .type _start, @function

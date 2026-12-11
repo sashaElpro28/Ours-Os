@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $build = Join-Path $repo 'work\kernel-build'

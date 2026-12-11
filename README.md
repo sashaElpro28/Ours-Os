@@ -1,8 +1,8 @@
 # OurOS kernel — x86-64
 
-Kernel freestanding x86-64 en C17, démarré par Limine. Le dépôt contient aussi les exceptions CPU, la détection de la mémoire, le PMM bitmap et ses tests QEMU.
+Kernel freestanding x86-64 en C17, démarré par Limine. Le dépôt contient les exceptions CPU, la détection de la mémoire, le PMM bitmap, un prototype de VMM à quatre niveaux, l'ordonnanceur multitâche, le pilote clavier PS/2, les appels système, le pilote vidéo framebuffer et leurs tests QEMU.
 
-Le dépôt contient les sources et scripts. Les fichiers compilés, l’ISO et les journaux QEMU vont dans `work/kernel-build/` ; la distribution binaire de Limine est téléchargée dans `work/cache/` au premier build d’ISO. La version Limine est fixée dans `scripts/build.ps1` et l’en-tête du protocole est conservé dans `vendor/limine/` avec sa licence.
+Le dépôt contient les sources et scripts. Les fichiers compilés, l'ISO et les journaux QEMU vont dans `work/kernel-build/` ; la distribution binaire de Limine est téléchargée dans `work/cache/` au premier build d'ISO. La version Limine est fixée dans `scripts/build.ps1` et l'en-tête du protocole est conservé dans `vendor/limine/` avec sa licence.
 
 ## Outils natifs Windows installés
 
@@ -10,9 +10,9 @@ Cette configuration utilise Windows directement (pas WSL) :
 
 - LLVM pour `clang` et `ld.lld` ;
 - QEMU pour `qemu-system-x86_64` ;
-- MSYS2 avec `make` et `xorriso` pour assembler l’ISO.
+- MSYS2 avec `make` et `xorriso` pour assembler l'ISO.
 
-Les chemins d’installation attendus sont ceux de winget : `C:\Program Files\LLVM`, `C:\Program Files\qemu` et `C:\msys64`. Installation reproductible sur une autre machine :
+Les chemins d'installation attendus sont ceux de winget : `C:\Program Files\LLVM`, `C:\Program Files\qemu` et `C:\msys64`. Installation reproductible sur une autre machine :
 
 ```powershell
 winget install --id LLVM.LLVM --exact
@@ -29,31 +29,69 @@ Depuis PowerShell à la racine du dépôt :
 .\scripts\build.ps1 -BuildOnly   # kernel.elf seulement
 .\scripts\build.ps1             # kernel + ISO hybride Limine
 .\scripts\smoke-qemu.ps1         # démarre QEMU, lit COM1 et vérifie les marqueurs
-.\scripts\run-qemu.ps1           # session interactive, sortie série dans le terminal
+.\scripts\smoke-qemu.ps1 -MemoryMiB 512   # même test avec 512 Mio
+.\scripts\smoke-qemu.ps1 -ExpectException # vérifie le chemin exception/panic
+.\scripts\run-qemu.ps1           # session interactive, fenêtre graphique QEMU
 ```
 
 Ou avec GNU Make : `make build`, `make iso`, `make smoke`, `make run`, `make clean`.
 
-La configuration Limine fournit les entrées UEFI et BIOS. Le test fumée démarre QEMU avec le BIOS standard, une machine q35 et 256 MiB de mémoire ; il attend le message de fin d’initialisation, échoue en cas de panic et arrête QEMU après le délai.
+La configuration Limine fournit les entrées UEFI et BIOS. Le test fumée démarre QEMU avec le BIOS standard, une machine q35 et 256 MiB de mémoire ; il attend le message de fin d'initialisation, échoue en cas de panic et arrête QEMU après le délai.
 
 ## Modules présents
 
-- `src/arch/x86_64/entry.S` : entrée ELF et alignement de pile avant l’appel C.
-- `src/arch/x86_64/cpu.h` : primitives x86 minimales (CLI, HLT, E/S port).
-- `src/arch/x86_64/exceptions.*` : IDT des vecteurs CPU 0–31 ; les fautes affichent leur nom/vecteur et arrêtent le système.
-- `src/kernel/serial.*` : UART 16550 COM1, écriture avec attente bornée, niveaux de log, nombres décimaux et hexadécimaux.
-- `src/kernel/panic.*` : arrêt sur erreur critique et diagnostic des exceptions.
-- `src/mm/memory_map.*` : valide les plages Limine, rejette les plages invalides/chevauchées et calcule les statistiques physiques.
-- `src/mm/page_allocator.*` : bitmap, alloc/free de pages simples et de plages contiguës, statistiques et conversion HHDM pour le futur VMM.
-- `src/mm/page_allocator_test.*` : tests de plage bitmap, allocs multiples/contiguës, alignement, mémoire réservée, double free, exhaustion et restauration des stats.
-- `src/kernel/kernel.c` : requêtes Limine, initialisation, tests de démarrage et boucle `hlt`.
+| Module | Fichier | Rôle |
+|--------|---------|------|
+| Entrée ELF | `src/arch/x86_64/entry.S` | Alignement de pile avant l'appel C |
+| Primitives CPU | `src/arch/x86_64/cpu.h` | CLI, HLT, E/S port |
+| Exceptions CPU | `src/arch/x86_64/exceptions.*` | IDT vecteurs 0-31, fautes affichées et arrêt |
+| Interruptions IRQ | `src/arch/x86_64/isr.*` | IDT étendue 256 entrées, IRQ 32-47, syscall int 0x80 |
+| Stubs assembleur | `src/arch/x86_64/isr_asm.S` | Sauvegarde registres, appel handler C, iretq |
+| PIC 8259 | `src/arch/x86_64/pic.*` | Remappage IRQ 32-47, EOI, masque/démasque |
+| Timer PIT | `src/arch/x86_64/pit.*` | 100 Hz, déclenche l'ordonnanceur |
+| Clavier PS/2 | `src/arch/x86_64/keyboard.*` | IRQ 1, buffer de scancodes |
+| Contexte tâche | `src/arch/x86_64/context.S` | Switch assembleur (r12-r15, rbx, rbp, rsp) |
+| UART COM1 | `src/kernel/serial.*` | 16550, 115200 baud, logs niveaux, décimal/hexadécimal |
+| Panic | `src/kernel/panic.*` | Arrêt sur erreur critique, diagnostic exceptions |
+| Tâches | `src/kernel/task.*` | 8 tâches max, piles isolées, création/switch |
+| Ordonnanceur | `src/kernel/scheduler.*` | Round-robin appelé par le timer PIT |
+| Vidéo framebuffer | `src/drivers/video.*` | Pixels, rectangles, texte 8x8, barre de titre, clear |
+| Memory map | `src/mm/memory_map.*` | Validation Limine, chevauchements, statistiques |
+| PMM bitmap | `src/mm/page_allocator.*` | Alloc/libre pages 4 KiB, épuisement, HHDM |
+| Tests PMM | `src/mm/page_allocator_test.*` | Plage bitmap, double free, exhaustion |
+| VMM prototype | `src/mm/vmm.c` | Mémoire virtuelle 4 niveaux, inactif |
+| Kernel principal | `src/kernel/kernel.c` | Requêtes Limine, init, boucle principale |
 
-Le linker place les requêtes Limine, le code RX, les constantes R et les données/BSS RW dans des segments ELF distincts alignés sur des pages. L’adresse haute moitié `0xffffffff80000000` correspond au modèle de noyau x86-64. Le PMM ne publie comme allocatables que les pages entièrement incluses dans une plage `LIMINE_MEMMAP_USABLE`.
+Le linker place les requêtes Limine, le code RX, les constantes R et les données/BSS RW dans des segments ELF distincts alignés sur des pages. L'adresse haute moitié `0xffffffff80000000` correspond au modèle de noyau x86-64. Le PMM ne publie comme allocatables que les pages entièrement incluses dans une plage `LIMINE_MEMMAP_USABLE`.
 
 ## État du PMM
 
-La note [INFO.md](INFO.md) donne les structures, invariants, limites et résultats mesurés. Résumé : le bitmap est lui-même placé dans une plage usable, exclu des allocations, et contrôlé contre l’intervalle physique du kernel et les plages Limine réservées. Le smoke QEMU alloue toutes les pages disponibles de sa machine de test pour vérifier l’erreur d’épuisement, puis les libère.
+La note [INFO.md](INFO.md) donne les structures, invariants, limites et résultats mesurés. Résumé : le bitmap est lui-même placé dans une plage usable, exclu des allocations, et contrôlé contre l'intervalle physique du kernel et les plages Limine réservées. Le smoke QEMU alloue toutes les pages disponibles de sa machine de test pour vérifier l'erreur d'épuisement, puis les libère.
+
+## État du VMM
+
+Le prototype construit une hiérarchie de tables entièrement possédée par OurOS, puis vérifie qu'elle conserve les mappings du kernel, de la pile, des données Limine, du HHDM et des tables IDT/GDT. Il teste map/unmap, les permissions RW/US/NX et compare récursivement l'arbre possédé à celui de Limine.
+
+La racine possédée reste **inactive** : CR3 n'est jamais changé. Une bascule réversible a été auditée puis refusée, car une faute pendant la fenêtre de transition ne peut pas être récupérée de façon fiable (pas d'IST double faute, pas de pile de secours, risque de triple fault).
+
+## État du multitâche
+
+L'ordonnanceur round-robin change de tâche à chaque tick du timer PIT (100 Hz). Jusqu'à 8 tâches peuvent coexister avec des piles isolées de 16 KiB chacune. Le contexte CPU est sauvegardé/restauré en assembleur x86-64.
+
+## État du graphisme
+
+Le pilote framebuffer utilise la réponse Limine pour dessiner : pixels, rectangles, texte avec police 8x8 intégrée, et barre de titre. QEMU est lancé avec `-vga std` pour afficher une fenêtre graphique.
 
 ## Limites du jalon
 
-Ce n’est pas encore un système utilisable au quotidien : pas de VMM qui crée/modifie ses propres tables de pages, pas d’ordonnanceur, de mode utilisateur, de SMP ni de pilotes au-delà de l’UART. L’IDT couvre les vecteurs CPU 0–31 sans IST dédiée pour double faute. Le PMM est mono-cœur, non verrouillé, ne met pas à zéro les pages et dépend du HHDM fourni par Limine. Aucun clavier/USB/audio/réseau/stockage/UI n’est implémenté. Le smoke test valide uniquement QEMU BIOS x86-64/q35 avec 256 MiB ; UEFI et matériel réel n’ont pas été testés.
+Ce n'est pas encore un système utilisable au quotidien : la racine VMM possède reste inactive (aucune bascule CR3), pas de mode utilisateur, de SMP ni de pilotes disque/USB/stockage au-delà de l'UART et du clavier PS/2. Le PMM est mono-cœur, non verrouillé, ne met pas à zéro les pages et dépend du HHDM fourni par Limine. Aucun système de fichiers, shell, audio ou réseau n'est implémenté. Les smoke tests valident uniquement QEMU BIOS x86-64/q35 à 256 Mio et 512 Mio ; UEFI et matériel réel n'ont pas été testés.
+
+## Licence
+
+OurOS est distribué sous la **GNU General Public License version 2.0**, avec l'identifiant SPDX **`GPL-2.0-only`** (même choix que KolibriOS, sans clause « ou ultérieure »).
+
+- Texte complet de la licence : [LICENSE](LICENSE).
+- Les sources (`src/`, `scripts/`, `linker.ld`, `Makefile`, `boot/limine.conf`) portent l'en-tête `SPDX-License-Identifier: GPL-2.0-only`.
+- Toute distribution, binaire ou source, doit inclure la licence, conserver les notices de copyright, fournir le code source correspondant et ne pas ajouter de restriction supplémentaire.
+- `vendor/limine/` est un composant tiers distribué sous sa licence permissive d'origine : il n'est pas relicencié par la GPL-2.0 d'OurOS et son fichier `vendor/limine/LICENSE` doit être conservé.
+- Texte de référence publié par la FSF : <https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>.

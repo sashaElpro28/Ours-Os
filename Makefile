@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
 PS := powershell.exe
 
 .PHONY: all build iso run smoke clean

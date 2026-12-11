@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #ifndef OUR_OS_ARCH_X86_64_CPU_H
 #define OUR_OS_ARCH_X86_64_CPU_H
 

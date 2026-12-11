@@ -1,6 +1,15 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #include "panic.h"
 #include "serial.h"
 #include "../arch/x86_64/exceptions.h"
+#include "../arch/x86_64/isr.h"
+#include "../arch/x86_64/pic.h"
+#include "../arch/x86_64/pit.h"
+#include "../arch/x86_64/keyboard.h"
+#include "../kernel/task.h"
+#include "../kernel/scheduler.h"
+#include "../drivers/video.h"
 #include "../mm/memory_map.h"
 #include "../mm/memory_map_test.h"
 #include "../mm/page_allocator.h"
@@ -40,11 +49,42 @@ REQUEST static volatile struct limine_paging_mode_request paging_mode_request = 
     .max_mode = LIMINE_PAGING_MODE_X86_64_4LVL,
     .min_mode = LIMINE_PAGING_MODE_X86_64_4LVL
 };
+
+/* Requête framebuffer pour le graphisme (géré par ton pote). */
+REQUEST static volatile struct limine_framebuffer_request framebuffer_request = {
+    .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+    .revision = 0
+};
 __attribute__((used, section(".limine_requests_end"), aligned(8)))
 static volatile uint64_t limine_requests_end[] = LIMINE_REQUESTS_END_MARKER;
 
 extern char __kernel_start[];
 extern char __kernel_end[];
+
+/* Compteur global pour la démo. */
+static volatile uint64_t demo_counter = 0u;
+
+/* --- Tâches de test pour l'ordonnanceur --- */
+
+static void task_a_entry(void) {
+    for (;;) {
+        serial_write_line("[task A] vivant (tick)");
+        for (volatile uint64_t delay = 0; delay < 1000000u; ++delay) {
+            __asm__ volatile ("nop");
+        }
+        __asm__ volatile ("hlt");
+    }
+}
+
+static void task_b_entry(void) {
+    for (;;) {
+        serial_write_line("[task B] actif (tick)");
+        for (volatile uint64_t delay = 0; delay < 1500000u; ++delay) {
+            __asm__ volatile ("nop");
+        }
+        __asm__ volatile ("hlt");
+    }
+}
 
 __attribute__((noreturn)) void kernel_main(void) {
     if (!serial_init()) {
@@ -64,7 +104,7 @@ __attribute__((noreturn)) void kernel_main(void) {
     }
     serial_write_line("[boot] CPU exception IDT installed");
 
-#ifdef OUR_OS_TEST_EXCEPTION
+#if defined(OUR_OS_TEST_EXCEPTION)
     __asm__ volatile ("ud2");
 #endif
 
@@ -137,6 +177,74 @@ __attribute__((noreturn)) void kernel_main(void) {
         kernel_panic("inactive VMM root was not retained after self-test");
     }
 
+    /* --- NOUVEAU : Interruptions matérielles --- */
+
+    /* Remappe le PIC pour que les IRQ commencent à la vector 32. */
+    pic_remap(32u, 40u);
+
+    /* Installe les gestionnaires d'IRQ et d'appel système dans l'IDT. */
+    if (!isr_install_irq_handlers()) {
+        kernel_panic("could not install IRQ handlers");
+    }
+    serial_write_line("[boot] IRQ handlers installed (PIC remapped to 32-47)");
+
+    if (!isr_install_syscall_handler()) {
+        kernel_panic("could not install syscall handler");
+    }
+    serial_write_line("[boot] syscall handler installed (int 0x80)");
+
+    /* Initialise le timer PIT à 100 Hz (10 ms par tick). */
+    if (!pit_init(100u)) {
+        kernel_panic("PIT timer initialization failed");
+    }
+    serial_write_line("[boot] PIT timer started at 100 Hz");
+
+    /* Initialise le clavier PS/2. */
+    if (!keyboard_init()) {
+        serial_write_line("[warn] keyboard PS/2 initialization failed");
+    } else {
+        serial_write_line("[boot] PS/2 keyboard initialized (IRQ 1)");
+    }
+
+    /* --- Ordonnanceur et multitâche --- */
+    if (!task_init()) {
+        kernel_panic("task system initialization failed");
+    }
+    serial_write_line("[boot] task system initialized");
+
+    if (!scheduler_init()) {
+        kernel_panic("scheduler initialization failed");
+    }
+    serial_write_line("[boot] scheduler initialized");
+
+    uint64_t task_a_id = task_create(task_a_entry);
+    uint64_t task_b_id = task_create(task_b_entry);
+    if (task_a_id == 0u || task_b_id == 0u) {
+        kernel_panic("could not create test tasks");
+    }
+    serial_write("[boot] created task A id=");
+    serial_write_u64(task_a_id);
+    serial_write_line("");
+    serial_write("[boot] created task B id=");
+    serial_write_u64(task_b_id);
+    serial_write_line("");
+
+    /* --- Vérification framebuffer (graphisme) --- */
+    if (framebuffer_request.response != 0 &&
+        framebuffer_request.response->framebuffer_count > 0) {
+        if (video_init(framebuffer_request.response)) {
+            serial_write_line("[boot] framebuffer initialisé (graphisme actif)");
+            video_clear(0x00222244);
+            video_draw_title_bar("OurOS x86-64", 0xFFFFFF, 0x004488);
+            video_draw_string(40, 60, "Bienvenue sur OurOS !", 0xFFFFFF, 0xFFFFFFFFu);
+            video_draw_string(40, 80, "Multitâche + Graphisme", 0x00FF00, 0xFFFFFFFFu);
+        } else {
+            serial_write_line("[warn] framebuffer detection failed");
+        }
+    } else {
+        serial_write_line("[info] aucun framebuffer Limine (mode texte uniquement)");
+    }
+
     (void)limine_requests_start;
     (void)limine_requests_end;
     serial_write_line("[boot] Limine protocol and 64 KiB stack verified");
@@ -182,10 +290,34 @@ __attribute__((noreturn)) void kernel_main(void) {
     serial_write_line("");
     serial_log(SERIAL_LOG_INFO, "bitmap verified disjoint from kernel and Limine-reserved regions");
     serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed");
-    serial_log(SERIAL_LOG_INFO, "inactive VMM owned-root, mapping independence, translation, RW/US permissions, conditional NX, and cleanup tests passed");
-    serial_write_line("[boot] kernel initialization complete; idle loop entered");
+    serial_log(SERIAL_LOG_INFO, "inactive VMM owned-root, CR3 switch readiness, mapping independence, translation, RW/US permissions, conditional NX, and cleanup tests passed");
+
+    /* --- Boucle principale avec interruptions --- */
+    serial_write_line("[boot] kernel initialization complete; entering main loop");
+
+    /* Active les interruptions (les masques PIC sont déjà configurés). */
+    __asm__ volatile ("sti");
 
     for (;;) {
         __asm__ volatile ("hlt");
+
+        demo_counter++;
+
+        /* Affiche le compteur de ticks et vérifie le clavier toutes les itérations. */
+        if ((demo_counter % 100u) == 0u) {
+            serial_write("[tick] ticks=");
+            serial_write_u64(isr_get_ticks());
+            serial_write(" counter=");
+            serial_write_u64(demo_counter);
+            serial_write_line("");
+        }
+
+        /* Traite les touches clavier disponibles. */
+        while (keyboard_has_scancode()) {
+            uint8_t scancode = keyboard_read_scancode();
+            serial_write("[key] scancode=0x");
+            serial_write_hex64(scancode);
+            serial_write_line("");
+        }
     }
 }

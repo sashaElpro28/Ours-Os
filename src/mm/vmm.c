@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #include "vmm.h"
 
 #include "memory_map.h"
@@ -362,12 +364,38 @@ static uint64_t read_cr3(void) {
     return cr3;
 }
 
+static bool interrupts_disabled(void) {
+    uint64_t flags;
+    __asm__ volatile("pushfq\n\tpopq %0" : "=r"(flags) : : "memory");
+    return (flags & (1ull << 9)) == 0u;
+}
+
 static void invalidate_tlb_page(uint64_t virtual_address) {
     __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
 }
 
 static bool cr3_unchanged(void) {
     return (read_cr3() & state.physical_address_mask) == state.active_root_physical;
+}
+
+/*
+ * Readiness gate for a future CR3 switch. It is verified, but never acted
+ * upon in this milestone: the owned root stays inactive. Interrupts must stay
+ * off so no maskable IRQ can land inside a future transition, PCID/LA57
+ * change CR3 semantics, and CR3 must still point at Limine's root. Fault-time
+ * recovery inside the transition window is not guaranteed, which is why the
+ * switch itself is refused (see docs/CR3_SWITCH.md).
+ */
+static bool cr3_switch_readiness(void) {
+    uint64_t cr0, cr4;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    return interrupts_disabled() &&
+        (cr0 & (1ull << 31)) != 0u &&
+        (cr4 & (1ull << 5)) != 0u &&
+        (cr4 & (1ull << 12)) == 0u &&
+        (cr4 & (1ull << 17)) == 0u &&
+        cr3_unchanged();
 }
 
 /* Compare mappings while tolerating accessed/dirty bits maintained by the CPU. */
@@ -472,7 +500,7 @@ bool vmm_prepare(uint64_t hhdm_offset) {
     __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
     __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
     if ((cr0 & (1ull << 31)) == 0u || (cr4 & (1ull << 5)) == 0u ||
-        (cr4 & (1ull << 12)) != 0u) return false;
+        (cr4 & (1ull << 12)) != 0u || (cr4 & (1ull << 17)) != 0u) return false;
 
     state.hhdm_offset = hhdm_offset;
     state.physical_address_mask = mask;
@@ -666,8 +694,8 @@ bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
         final_tables != reachable_tables ||
         !tables_equivalent(state.active_root, state.root, 4u) ||
         !descriptor_tables_preserved() ||
-        !cr3_unchanged()) {
-        serial_log(SERIAL_LOG_ERROR, "VMM test: CR3 switch preconditions were not met");
+        !cr3_switch_readiness()) {
+        serial_log(SERIAL_LOG_ERROR, "VMM test: CR3 switch readiness checks failed");
         return false;
     }
     return passed;

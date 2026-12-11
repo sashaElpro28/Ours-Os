@@ -18,7 +18,7 @@ OurOS vise les processeurs x86-64, ceux qu'on trouve dans la plupart des PC. Son
 - Un bitmap suit les pages : chaque petit bit correspond à une page physique. Une page réservée est marquée occupée.
 - Le **VMM** (gestionnaire de mémoire virtuelle) a une première racine indépendante : il copie toutes les tables de Limine dans des pages réservées par OurOS, tout en gardant leurs mappings. Il teste les traductions et des mappings temporaires dans cette copie.
 - Les tests vérifient que le clone garde les traductions du kernel, de la pile, des données Limine, du HHDM et des tables IDT/GDT. Ils vérifient aussi que chaque page de table est bien possédée par OurOS, qu'une page de table ne peut pas être utilisée comme donnée, que l'arbre complet correspond à celui de Limine après nettoyage, et ils testent les permissions lecture seule, écriture, utilisateur et NX quand le processeur les fournit.
-- La nouvelle racine indépendante reste gardée en mémoire après les tests, mais elle reste inactive : OurOS ne remplace pas encore le registre CR3. La primitive d'invalidation TLB `invlpg` est testée, mais la bascule CR3 et sa procédure de retour restent à préparer puis valider.
+- La nouvelle racine indépendante reste gardée en mémoire après les tests, mais elle reste inactive : OurOS ne remplace pas encore le registre CR3. La primitive d'invalidation TLB `invlpg` est testée. Une bascule réversible a été étudiée puis **refusée** : si une erreur survient pendant le changement, le système ne peut pas garantir qu'il saura la récupérer, car il n'a pas encore de pile de secours dédiée aux fautes graves. Le test vérifie seulement que les conditions préalables sont réunies. Voir [docs/CR3_SWITCH.md](docs/CR3_SWITCH.md).
 
 Les tests QEMU actuellement conservés sont les configurations à **256 Mio** et **512 Mio**. À 256 Mio, le test PMM essaie réellement toutes les pages disponibles. À 512 Mio, il vérifie qu'une demande trop grande échoue sans abîmer les statistiques.
 
@@ -44,6 +44,7 @@ Les tests QEMU actuellement conservés sont les configurations à **256 Mio** et
 - `scripts/` : commandes Windows pour construire et tester.
 - `docs/PMM_AUDIT.md` : audit technique détaillé du PMM.
 - `docs/VMM_BOOTSTRAP.md` : fonctionnement et limites actuelles du prototype VMM.
+- `docs/CR3_SWITCH.md` : audit de la bascule CR3, raisons du refus et conditions d'une future activation.
 - `INFO.md` : état technique détaillé et résultats de tests.
 
 ## Comment construire et tester sous Windows
@@ -74,7 +75,7 @@ Un test réussi affiche `QEMU smoke test passed` et les messages du kernel termi
 
 1. Continuer l'audit de la racine indépendante : vérifier ses règles de propriété, ses mappings et son nettoyage pour des machines/configurations plus variées.
 2. Ajouter des tests plus poussés pour chaque droit mémoire et vérifier les résultats avec le processeur, pas uniquement en inspectant les bits des tables.
-3. Ajouter l'invalidation du cache de traductions (TLB), puis préparer une bascule CR3 réversible. Ne pas activer la nouvelle racine tant que les tests et la procédure de retour ne sont pas prêts.
+3. Avant toute bascule CR3 : ajouter une TSS avec des piles de secours (IST) pour les fautes graves, une gestion contrôlée des exceptions imbriquées et un test d'injection de faute qui produit un diagnostic reproductible. Ne pas activer la nouvelle racine tant que ces protections ne sont pas démontrées.
 4. Ajouter les interruptions matérielles, le timer et un ordonnanceur pour exécuter plusieurs tâches.
 5. Créer le mode utilisateur et les appels système, puis le stockage, le réseau, les pilotes clavier/souris/USB/audio et l'interface graphique.
 6. Envisager Firefox seulement après les processus, les fichiers, le réseau, le son, l'affichage, les bibliothèques et une compatibilité suffisante avec les applications existantes.
@@ -94,13 +95,18 @@ dans des commits distincts; consulte git log pour repérer les derniers jalons V
 État : Limine/PMM démarrent sous QEMU. Le prototype VMM copie récursivement le
 PML4 et ses tables dans des pages dont OurOS suit la propriété. Il teste les
 traductions kernel/Limine/pile/HHDM, map/unmap et droits RW/US/NX. La nouvelle
-racine n'est jamais chargée dans CR3.
+racine n'est jamais chargée dans CR3. Une bascule réversible a été refusée
+après audit : la récupération d'une faute pendant la transition n'est pas
+garantie (pas d'IST double faute, pas de pile de secours, risque de triple
+fault). Voir docs/CR3_SWITCH.md.
 
 Continue prudemment le VMM. Ne charge pas une autre racine dans CR3 dans cette
 étape. Avant toute bascule, revalide la propriété de chaque table, les limites
 de la copie et le nettoyage, conserve et teste les mappings du kernel, de la
-pile, de l'IDT, des données Limine et du HHDM, puis prépare une bascule
-réversible avec une récupération vérifiable. Ne retire pas ces protections.
+pile, de l'IDT, des données Limine et du HHDM. Ajoute d'abord une TSS avec IST,
+une pile de secours pour le double fault, une gestion des exceptions
+imbriquées et un test d'injection de faute avec diagnostic reproductible.
+Ne retire pas ces protections.
 
 Conserve Limine, C17, le mode freestanding, les tests existants et les deux
 non-régressions QEMU :

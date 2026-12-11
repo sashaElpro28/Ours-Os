@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #ifndef OUR_OS_MM_VMM_H
 #define OUR_OS_MM_VMM_H
 
@@ -8,7 +10,8 @@
 #define VMM_MAP_USER (1u << 1)
 #define VMM_MAP_EXECUTABLE (1u << 2)
 
-/* Build an inactive hierarchy fully owned by OurOS; never loads CR3. */
+/* Build a hierarchy fully owned by OurOS. It stays inactive in CR3; the
+   self-test only verifies the readiness gate for a future switch. */
 bool vmm_prepare(uint64_t hhdm_offset);
 bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
                    uint64_t limine_virtual, uint64_t stack_virtual);

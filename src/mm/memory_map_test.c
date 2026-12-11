@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #include "memory_map_test.h"
 
 #include "memory_map.h"

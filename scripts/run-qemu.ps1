@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
 [CmdletBinding()]
 param([string]$IsoPath)
 
@@ -12,4 +14,4 @@ if (-not (Test-Path -LiteralPath $IsoPath)) {
     & (Join-Path $PSScriptRoot 'build.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'ISO build failed.' }
 }
-& $qemu -machine q35 -m 256M -cdrom $IsoPath -boot d -serial stdio -display none -no-reboot -no-shutdown
+& $qemu -machine q35 -m 256M -cdrom $IsoPath -boot d -serial stdio -vga std -no-reboot -no-shutdown

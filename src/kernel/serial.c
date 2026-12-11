@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #include "serial.h"
 
 #include "../arch/x86_64/cpu.h"
@@ -79,6 +81,25 @@ void serial_write_hex64(uint64_t value) {
         text[2u + index] = digits[(value >> shift) & 0xfu];
     }
     serial_write(text);
+}
+
+void serial_write_n(const char *text, uint64_t length) {
+    if (!serial_ready || text == 0 || length == 0u) {
+        return;
+    }
+
+    for (uint64_t i = 0; i < length; ++i) {
+        if (text[i] == '\n') {
+            if (!serial_wait_transmit()) {
+                return;
+            }
+            cpu_out8((uint16_t)COM1, (uint8_t)'\r');
+        }
+        if (!serial_wait_transmit()) {
+            return;
+        }
+        cpu_out8((uint16_t)COM1, (uint8_t)text[i]);
+    }
 }
 
 void serial_log(enum serial_log_level level, const char *message) {

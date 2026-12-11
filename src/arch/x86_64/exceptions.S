@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 .section .text, "ax"
 
 .macro ISR_NO_ERROR number

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #include "memory_map.h"
 
 #define PAGE_SIZE 4096u

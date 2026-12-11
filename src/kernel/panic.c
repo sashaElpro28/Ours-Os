@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #include "panic.h"
 
 #include "../arch/x86_64/cpu.h"

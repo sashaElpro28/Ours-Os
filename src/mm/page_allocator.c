@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
 #include "page_allocator.h"
 
 #include "memory_map.h"

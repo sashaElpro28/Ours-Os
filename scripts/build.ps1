@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
 [CmdletBinding()]
 param([switch]$BuildOnly, [switch]$TestException)
 
@@ -34,13 +36,22 @@ Require-File $clang 'LLVM clang'
 Require-File $lld 'LLVM lld'
 New-Item -ItemType Directory -Force -Path $build, $cache | Out-Null
 
-$commonFlags = @('--target=x86_64-unknown-none-elf', '-std=c17', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-fno-pic', '-fno-pie', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables', '-mno-red-zone', '-mno-sse', '-mno-mmx', '-mcmodel=kernel', '-I', (Join-Path $repo 'include'), '-I', (Join-Path $repo 'vendor\limine'))
+$commonFlags = @('--target=x86_64-unknown-none-elf', '-std=c17', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-fno-pic', '-fno-pie', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables', '-mno-red-zone', '-mno-sse', '-mno-mmx', '-mcmodel=kernel', '-I', (Join-Path $repo 'include'), '-I', (Join-Path $repo 'vendor\limine'), '-I', (Join-Path $repo 'src\kernel'), '-I', (Join-Path $repo 'src\arch\x86_64'), '-I', (Join-Path $repo 'src\mm'), '-I', (Join-Path $repo 'src\drivers'))
 $objects = @()
 $sources = @(
     @{ Path = 'src\arch\x86_64\entry.S'; Name = 'entry.o'; Flags = @() },
     @{ Path = 'src\arch\x86_64\exceptions.S'; Name = 'exceptions-asm.o'; Flags = @() },
     @{ Path = 'src\arch\x86_64\exceptions.c'; Name = 'exceptions.o'; Flags = @() },
+    @{ Path = 'src\arch\x86_64\isr_asm.S'; Name = 'isr-asm.o'; Flags = @() },
+    @{ Path = 'src\arch\x86_64\isr.c'; Name = 'isr.o'; Flags = @() },
+    @{ Path = 'src\arch\x86_64\pic.c'; Name = 'pic.o'; Flags = @() },
+    @{ Path = 'src\arch\x86_64\pit.c'; Name = 'pit.o'; Flags = @() },
+    @{ Path = 'src\arch\x86_64\keyboard.c'; Name = 'keyboard.o'; Flags = @() },
+    @{ Path = 'src\arch\x86_64\context.S'; Name = 'context.o'; Flags = @() },
+    @{ Path = 'src\drivers\video.c'; Name = 'video.o'; Flags = @() },
     @{ Path = 'src\kernel\kernel.c'; Name = 'kernel.o'; Flags = @() },
+    @{ Path = 'src\kernel\task.c'; Name = 'task.o'; Flags = @() },
+    @{ Path = 'src\kernel\scheduler.c'; Name = 'scheduler.o'; Flags = @() },
     @{ Path = 'src\mm\memory_map.c'; Name = 'memory-map.o'; Flags = @() },
     @{ Path = 'src\mm\memory_map_test.c'; Name = 'memory-map-test.o'; Flags = @() },
     @{ Path = 'src\mm\page_allocator.c'; Name = 'page-allocator.o'; Flags = @() },
