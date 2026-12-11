@@ -64,4 +64,4 @@ Ou `make smoke` depuis MSYS2. L’image de test utilise 256 MiB et une limite de
 
 ## État GitHub
 
-Le Git natif Windows est installé. Ce dossier a été initialisé comme dépôt local sur `main` et la base stable est commitée (`59b154a`). Aucun remote GitHub n’est configuré ; il faut l’URL ou `owner/repo` du dépôt cible pour effectuer le push. La VMM n’a pas commencé : elle attend la sauvegarde distante demandée.
+Le Git natif Windows est installé. La base PMM stable est commitée sur `main` et poussée vers [github.com/sashaElpro28/Ours-Os](https://github.com/sashaElpro28/Ours-Os). Commit stable : `edac675`. Ce snapshot précède volontairement les changements VMM.
