@@ -18,7 +18,8 @@ Mise à jour : 11 décembre 2026. Les résultats décrivent les tests réellemen
 - Teste également qu’une libération multi-pages partiellement invalide ne modifie aucun des autres bits de la plage.
 - Prototype VMM : lit CR3, vérifie le mode quatre niveaux et la largeur d'adresse physique CPUID, copie récursivement la hiérarchie active dans des pages de tables allouées par OurOS, puis teste traduction des mappings kernel/Limine/pile/HHDM/IDT/GDT et map/unmap dans la racine indépendante.
 - La racine et toutes les tables intermédiaires sont suivies dans la liste de propriété et vérifiées comme occupées dans le PMM; les pages de données feuille gardent leur propriétaire d'origine. Une page utilisée comme table est refusée comme cible de mapping feuille. Le test modifie l'arbre indépendant et vérifie que la table active reste inchangée.
-- La nouvelle racine est conservée inactive après le test : aucun chargement CR3, aucune invalidation TLB, aucun changement des mappings actifs Limine/kernel/HHDM. Les allocations temporaires sont rendues et les statistiques PMM vérifiées. Les deux smoke tests QEMU 256 Mio et 512 Mio passent; la racine suit 10 pages de tables au démarrage BIOS/q35 observé.
+- Après nettoyage, l'arbre complet est comparé récursivement à celui de Limine (adresses physiques et permissions, bits accessed/dirty ignorés), CR3 est relu pour confirmer qu'il n'a pas changé, et `invlpg` est exercé sur une adresse active et une adresse absente. Ces contrôles forment les préconditions d'une future bascule CR3, qui n'est toujours pas effectuée.
+- La nouvelle racine est conservée inactive après le test : aucun chargement CR3, aucun changement des mappings actifs Limine/kernel/HHDM. Les allocations temporaires sont rendues et les statistiques PMM vérifiées. Les deux smoke tests QEMU 256 Mio et 512 Mio passent; la racine suit 10 pages de tables au démarrage BIOS/q35 observé.
 
 ## Vérification bitmap/kernel observée dans QEMU
 
@@ -65,7 +66,7 @@ Ou `make smoke` depuis MSYS2. L’image de test utilise 256 MiB et une limite de
 - Pages allouées non effacées automatiquement ; pas de compteur par zone, NUMA, buddy allocator, DMA, mémoire haute ou reclamation ACPI.
 - La taille du bitmap dépend de l'endpoint `USABLE` le plus élevé, qui peut dépasser largement la quantité de RAM installée dans une carte clairsemée.
 - Le PMM ne gère pas encore la concurrence; `pmm_phys_to_hhdm()` n'est pas adapté aux pages réservées des tables actives Limine. Voir [docs/PMM_AUDIT.md](docs/PMM_AUDIT.md) avant de commencer le VMM.
-- Le prototype inactif teste des permissions RW/US et NX si le processeur l'a activé. Pas encore de bascule CR3, de changement effectif des mappings utilisés par le kernel, de création de pages huge, de page faults VMM ni d'invalidation TLB. Le kernel utilise toujours les mappings/CR3 préparés par Limine.
+- Le prototype inactif teste des permissions RW/US et NX si le processeur l'a activé. Pas encore de bascule CR3, de changement effectif des mappings utilisés par le kernel, de création de pages huge ni de page faults VMM; `invlpg` est exercé mais il n'existe pas encore de flush lié à un changement d'espace ou de procédure de rollback CR3. Le kernel utilise toujours les mappings/CR3 préparés par Limine.
 - L’IDT n’utilise pas d’IST dédiée ; le double fault causé par une pile invalide n’est pas garanti récupérable.
 - Tests faits uniquement sous QEMU BIOS/q35. Démarrage UEFI et matériel physique non vérifiés.
 

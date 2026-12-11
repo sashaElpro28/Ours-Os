@@ -10,6 +10,8 @@
 #define PRESENT (1ull << 0)
 #define WRITABLE (1ull << 1)
 #define USER_ACCESS (1ull << 2)
+#define ACCESSED (1ull << 5)
+#define DIRTY (1ull << 6)
 #define HUGE_PAGE (1ull << 7)
 #define NO_EXECUTE (1ull << 63)
 #define OWNED_TABLE_CAPACITY 4096u
@@ -18,6 +20,7 @@ struct vmm_state {
     uint64_t *root;
     uint64_t *active_root;
     uint64_t root_physical;
+    uint64_t active_root_physical;
     uint64_t hhdm_offset;
     uint64_t physical_address_mask;
     bool nx_available;
@@ -353,6 +356,43 @@ static bool descriptor_tables_preserved(void) {
         descriptor_range_preserved(gdtr.base, gdtr.limit);
 }
 
+static uint64_t read_cr3(void) {
+    uint64_t cr3;
+    __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+    return cr3;
+}
+
+static void invalidate_tlb_page(uint64_t virtual_address) {
+    __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
+}
+
+static bool cr3_unchanged(void) {
+    return (read_cr3() & state.physical_address_mask) == state.active_root_physical;
+}
+
+/* Compare mappings while tolerating accessed/dirty bits maintained by the CPU. */
+static bool tables_equivalent(uint64_t *active, uint64_t *owned, unsigned level) {
+    if (active == 0 || owned == 0 || level == 0u || level > 4u) return false;
+    for (uint64_t i = 0; i < PAGE_ENTRIES; ++i) {
+        const uint64_t a = active[i] & ~(ACCESSED | DIRTY);
+        const uint64_t b = owned[i] & ~(ACCESSED | DIRTY);
+        if ((a & PRESENT) != (b & PRESENT)) return false;
+        if ((a & PRESENT) == 0u) continue;
+        if ((a & HUGE_PAGE) != (b & HUGE_PAGE)) return false;
+        if (level == 1u || (a & HUGE_PAGE) != 0u) {
+            if (a != b) return false;
+            continue;
+        }
+        if ((a & ~state.physical_address_mask) !=
+            (b & ~state.physical_address_mask)) return false;
+        uint64_t *active_child = mapped_physical_page(a & state.physical_address_mask);
+        uint64_t *owned_child = mapped_physical_page(b & state.physical_address_mask);
+        if (active_child == 0 || owned_child == 0) return false;
+        if (!tables_equivalent(active_child, owned_child, level - 1u)) return false;
+    }
+    return true;
+}
+
 static bool validate_owned_hierarchy(uint64_t *table, unsigned level,
                                      uint64_t *reachable_tables) {
     if (table == 0 || reachable_tables == 0 || level == 0u || level > 4u) return false;
@@ -464,6 +504,7 @@ bool vmm_prepare(uint64_t hhdm_offset) {
         state.root[i] = (entry & ~state.physical_address_mask) | child_physical;
     }
     state.active_root = active_root;
+    state.active_root_physical = active_root_physical;
     state.initialized = true;
     return true;
 }
@@ -616,6 +657,17 @@ bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
         after.free_pages == before.free_pages && state.owned_count == reachable_tables;
     if (!backing_released || !stats_valid) {
         serial_log(SERIAL_LOG_ERROR, "VMM test: cleanup or PMM accounting failed");
+        return false;
+    }
+    invalidate_tlb_page(kernel_virtual);
+    invalidate_tlb_page(virtual_address);
+    uint64_t final_tables = 0u;
+    if (!validate_owned_hierarchy(state.root, 4u, &final_tables) ||
+        final_tables != reachable_tables ||
+        !tables_equivalent(state.active_root, state.root, 4u) ||
+        !descriptor_tables_preserved() ||
+        !cr3_unchanged()) {
+        serial_log(SERIAL_LOG_ERROR, "VMM test: CR3 switch preconditions were not met");
         return false;
     }
     return passed;
