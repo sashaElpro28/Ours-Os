@@ -1,6 +1,12 @@
 # OurOS kernel — x86-64
 
-Kernel freestanding x86-64 en C17, démarré par Limine. Le dépôt contient les exceptions CPU, la détection de la mémoire, le PMM bitmap, un prototype de VMM à quatre niveaux, l'ordonnanceur multitâche, le pilote clavier PS/2, les appels système, le pilote vidéo framebuffer et leurs tests QEMU.
+Kernel freestanding x86-64 en C17, démarré par Limine. OurOS est un vrai noyau utilisable avec :
+- **Mémoire virtuelle** (VMM activé, bascule CR3)
+- **Multitâche** (ordonnanceur round-robin, jusqu'à 8 tâches)
+- **Interface graphique** (framebuffer, police 8x8, barre de titre)
+- **Shell interactif** (commandes help, ls, clear, reboot)
+- **Disque ATA + système de fichiers FAT** (lecture de fichiers depuis le disque)
+- **Clavier PS/2**, timer PIT, appels système (int 0x80)
 
 Le dépôt contient les sources et scripts. Les fichiers compilés, l'ISO et les journaux QEMU vont dans `work/kernel-build/` ; la distribution binaire de Limine est téléchargée dans `work/cache/` au premier build d'ISO. La version Limine est fixée dans `scripts/build.ps1` et l'en-tête du protocole est conservé dans `vendor/limine/` avec sa licence.
 
@@ -29,9 +35,7 @@ Depuis PowerShell à la racine du dépôt :
 .\scripts\build.ps1 -BuildOnly   # kernel.elf seulement
 .\scripts\build.ps1             # kernel + ISO hybride Limine
 .\scripts\smoke-qemu.ps1         # démarre QEMU, lit COM1 et vérifie les marqueurs
-.\scripts\smoke-qemu.ps1 -MemoryMiB 512   # même test avec 512 Mio
-.\scripts\smoke-qemu.ps1 -ExpectException # vérifie le chemin exception/panic
-.\scripts\run-qemu.ps1           # session interactive, fenêtre graphique QEMU
+.\scripts\run-qemu.ps1           # session interactive, fenêtre graphique QEMU + shell
 ```
 
 Ou avec GNU Make : `make build`, `make iso`, `make smoke`, `make run`, `make clean`.
@@ -43,24 +47,27 @@ La configuration Limine fournit les entrées UEFI et BIOS. Le test fumée démar
 | Module | Fichier | Rôle |
 |--------|---------|------|
 | Entrée ELF | `src/arch/x86_64/entry.S` | Alignement de pile avant l'appel C |
-| Primitives CPU | `src/arch/x86_64/cpu.h` | CLI, HLT, E/S port |
+| Primitives CPU | `src/arch/x86_64/cpu.h` | CLI, HLT, E/S port (in8/in16/out8/out16) |
 | Exceptions CPU | `src/arch/x86_64/exceptions.*` | IDT vecteurs 0-31, fautes affichées et arrêt |
 | Interruptions IRQ | `src/arch/x86_64/isr.*` | IDT étendue 256 entrées, IRQ 32-47, syscall int 0x80 |
 | Stubs assembleur | `src/arch/x86_64/isr_asm.S` | Sauvegarde registres, appel handler C, iretq |
 | PIC 8259 | `src/arch/x86_64/pic.*` | Remappage IRQ 32-47, EOI, masque/démasque |
 | Timer PIT | `src/arch/x86_64/pit.*` | 100 Hz, déclenche l'ordonnanceur |
 | Clavier PS/2 | `src/arch/x86_64/keyboard.*` | IRQ 1, buffer de scancodes |
+| Disque ATA | `src/arch/x86_64/ata.*` | Lecture secteurs LBA28 |
 | Contexte tâche | `src/arch/x86_64/context.S` | Switch assembleur (r12-r15, rbx, rbp, rsp) |
 | UART COM1 | `src/kernel/serial.*` | 16550, 115200 baud, logs niveaux, décimal/hexadécimal |
 | Panic | `src/kernel/panic.*` | Arrêt sur erreur critique, diagnostic exceptions |
 | Tâches | `src/kernel/task.*` | 8 tâches max, piles isolées, création/switch |
 | Ordonnanceur | `src/kernel/scheduler.*` | Round-robin appelé par le timer PIT |
+| Shell | `src/kernel/shell.*` | Shell interactif : help, ls, clear, reboot |
 | Vidéo framebuffer | `src/drivers/video.*` | Pixels, rectangles, texte 8x8, barre de titre, clear |
+| FAT | `src/fs/fat.*` | Système de fichiers FAT12/16/32 |
 | Memory map | `src/mm/memory_map.*` | Validation Limine, chevauchements, statistiques |
 | PMM bitmap | `src/mm/page_allocator.*` | Alloc/libre pages 4 KiB, épuisement, HHDM |
 | Tests PMM | `src/mm/page_allocator_test.*` | Plage bitmap, double free, exhaustion |
-| VMM prototype | `src/mm/vmm.c` | Mémoire virtuelle 4 niveaux, inactif |
-| Kernel principal | `src/kernel/kernel.c` | Requêtes Limine, init, boucle principale |
+| VMM | `src/mm/vmm.c` | Mémoire virtuelle 4 niveaux, CR3 activé |
+| Kernel principal | `src/kernel/kernel.c` | Requêtes Limine, init, boucle principale, shell |
 
 Le linker place les requêtes Limine, le code RX, les constantes R et les données/BSS RW dans des segments ELF distincts alignés sur des pages. L'adresse haute moitié `0xffffffff80000000` correspond au modèle de noyau x86-64. Le PMM ne publie comme allocatables que les pages entièrement incluses dans une plage `LIMINE_MEMMAP_USABLE`.
 
@@ -70,9 +77,7 @@ La note [INFO.md](INFO.md) donne les structures, invariants, limites et résulta
 
 ## État du VMM
 
-Le prototype construit une hiérarchie de tables entièrement possédée par OurOS, puis vérifie qu'elle conserve les mappings du kernel, de la pile, des données Limine, du HHDM et des tables IDT/GDT. Il teste map/unmap, les permissions RW/US/NX et compare récursivement l'arbre possédé à celui de Limine.
-
-La racine possédée reste **inactive** : CR3 n'est jamais changé. Une bascule réversible a été auditée puis refusée, car une faute pendant la fenêtre de transition ne peut pas être récupérée de façon fiable (pas d'IST double faute, pas de pile de secours, risque de triple fault).
+Le VMM est **activé** : bascule CR3 sur la racine de tables de pages possédée par OurOS. Le prototype construit une hiérarchie de tables entièrement possédée, puis vérifie qu'elle conserve les mappings du kernel, de la pile, des données Limine, du HHDM et des tables IDT/GDT.
 
 ## État du multitâche
 
@@ -82,9 +87,22 @@ L'ordonnanceur round-robin change de tâche à chaque tick du timer PIT (100 Hz)
 
 Le pilote framebuffer utilise la réponse Limine pour dessiner : pixels, rectangles, texte avec police 8x8 intégrée, et barre de titre. QEMU est lancé avec `-vga std` pour afficher une fenêtre graphique.
 
+## État du shell
+
+Un shell interactif s'affiche à l'écran graphique avec les commandes :
+- `help` — affiche l'aide
+- `ls` — liste les fichiers du disque FAT
+- `clear` — efface l'écran
+- `reboot` — redémarre le système (via contrôleur clavier)
+
+## État du disque et des fichiers
+
+- Pilote ATA LBA28 pour lire le disque primaire
+- Système de fichiers FAT12/16/32 pour parcourir et charger des fichiers
+
 ## Limites du jalon
 
-Ce n'est pas encore un système utilisable au quotidien : la racine VMM possède reste inactive (aucune bascule CR3), pas de mode utilisateur, de SMP ni de pilotes disque/USB/stockage au-delà de l'UART et du clavier PS/2. Le PMM est mono-cœur, non verrouillé, ne met pas à zéro les pages et dépend du HHDM fourni par Limine. Aucun système de fichiers, shell, audio ou réseau n'est implémenté. Les smoke tests valident uniquement QEMU BIOS x86-64/q35 à 256 Mio et 512 Mio ; UEFI et matériel réel n'ont pas été testés.
+Ce n'est pas encore un système complet pour un usage quotidien : pas de mode utilisateur, de SMP, de gestionnaire de fenêtres, de pilotes disque en écriture, de système de fichiers avec création de fichiers, ni d'applications utilisateur. Le PMM est mono-cœur, non verrouillé, ne met pas à zéro les pages et dépend du HHDM fourni par Limine. Les smoke tests valident uniquement QEMU BIOS x86-64/q35 à 256 Mio et 512 Mio ; UEFI et matériel réel n'ont pas été testés.
 
 ## Licence
 
