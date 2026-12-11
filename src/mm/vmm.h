@@ -4,8 +4,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define VMM_MAP_WRITABLE (1u << 0)
+#define VMM_MAP_USER (1u << 1)
+#define VMM_MAP_EXECUTABLE (1u << 2)
+
 /* Prepare an inactive clone of Limine's four-level root; never loads CR3. */
 bool vmm_prepare(uint64_t hhdm_offset);
-bool vmm_self_test(void);
+bool vmm_self_test(uint64_t kernel_virtual, uint64_t kernel_physical,
+                   uint64_t limine_virtual, uint64_t stack_virtual);
 
 #endif

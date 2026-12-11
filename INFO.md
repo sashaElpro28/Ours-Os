@@ -1,6 +1,6 @@
 # OurOS — état sauvegardable
 
-Mise à jour : 11 décembre 2026. C’est la base stable à enregistrer avant le démarrage du VMM. Les résultats décrivent les tests réellement exécutés sur cette version, pas une promesse de compatibilité matérielle générale.
+Mise à jour : 11 décembre 2026. Les résultats décrivent les tests réellement exécutés sur cette version, pas une promesse de compatibilité matérielle générale.
 
 ## Fait et testé
 
@@ -16,7 +16,8 @@ Mise à jour : 11 décembre 2026. C’est la base stable à enregistrer avant le
 - Conversion physique vers HHDM disponible pour préparer le futur VMM.
 - À 256 MiB, le test d’exhaustion alloue toutes les pages libres, confirme l’échec propre d’une allocation supplémentaire, puis libère tout et vérifie le compteur initial. Sur les VM ayant plus de 65 536 pages libres, il ne teste qu’une demande supérieure au disponible.
 - Teste également qu’une libération multi-pages partiellement invalide ne modifie aucun des autres bits de la plage.
-- Prototype VMM : lit CR3, vérifie le mode quatre niveaux et la largeur d'adresse physique CPUID, clone la racine active dans une page PMM et teste map/traduction/conflit/unmap sur un PML4 slot libre.
+- Prototype VMM : lit CR3, vérifie le mode quatre niveaux et la largeur d'adresse physique CPUID, clone la racine active et teste traduction des mappings kernel/Limine/pile/HHDM, map/unmap sur un PML4 slot libre et bits RW/US/NX.
+- Les sous-tables Limine héritées sont partagées mais leurs branches ne peuvent être modifiées/libérées par le prototype. Les branches nouvelles sont suivies comme propriété VMM et nettoyées dans le test.
 - Le clone de tables est inactif : aucun chargement CR3, aucune invalidation TLB, aucun changement des mappings actifs Limine/kernel/HHDM. Le test restitue ses pages et vérifie le compteur PMM.
 
 ## Vérification bitmap/kernel observée dans QEMU
@@ -58,16 +59,16 @@ Depuis PowerShell à la racine :
 
 Ou `make smoke` depuis MSYS2. L’image de test utilise 256 MiB et une limite de 10 secondes. Le dernier smoke PMM a été compilé et a passé sur QEMU ; l’ISO de sortie était d’environ 4,42 MB.
 
-## Limites restantes avant le VMM
+## Limites restantes du VMM et du noyau
 
 - PMM mono-cœur et non verrouillé ; pas adapté à SMP ni aux appels concurrents.
 - Pages allouées non effacées automatiquement ; pas de compteur par zone, NUMA, buddy allocator, DMA, mémoire haute ou reclamation ACPI.
 - La taille du bitmap dépend de l'endpoint `USABLE` le plus élevé, qui peut dépasser largement la quantité de RAM installée dans une carte clairsemée.
 - Le PMM ne gère pas encore la concurrence; `pmm_phys_to_hhdm()` n'est pas adapté aux pages réservées des tables actives Limine. Voir [docs/PMM_AUDIT.md](docs/PMM_AUDIT.md) avant de commencer le VMM.
-- Le prototype inactif de tables VMM existe, mais il n'y a pas encore de bascule CR3, de changement effectif de mapping, de permissions configurables, de protection NX/US, de page faults VMM ni d'invalidation TLB. Le kernel utilise toujours les mappings/CR3 préparés par Limine.
+- Le prototype inactif teste des permissions RW/US et NX si le processeur l'a activé. Pas encore de bascule CR3, de changement effectif des mappings utilisés par le kernel, de création de pages huge, de page faults VMM ni d'invalidation TLB. Le kernel utilise toujours les mappings/CR3 préparés par Limine.
 - L’IDT n’utilise pas d’IST dédiée ; le double fault causé par une pile invalide n’est pas garanti récupérable.
 - Tests faits uniquement sous QEMU BIOS/q35. Démarrage UEFI et matériel physique non vérifiés.
 
 ## État GitHub
 
-Le Git natif Windows est installé. La base PMM stable est commitée sur `main` et poussée vers [github.com/sashaElpro28/Ours-Os](https://github.com/sashaElpro28/Ours-Os). Commit stable : `edac675`. Ce snapshot précède volontairement les changements VMM.
+Le Git natif Windows est installé. Le jalon PMM stable est dans `edac675`, son audit séparé dans `8e091f2`, puis le prototype VMM dans les commits suivants de `main` sur [github.com/sashaElpro28/Ours-Os](https://github.com/sashaElpro28/Ours-Os). Les commits VMM restent distincts des commits PMM.

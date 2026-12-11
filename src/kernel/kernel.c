@@ -121,8 +121,11 @@ __attribute__((noreturn)) void kernel_main(void) {
     if (!vmm_prepare(hhdm_request.response->offset)) {
         kernel_panic("could not prepare an inactive clone of Limine page tables");
     }
-    if (!vmm_self_test()) {
-        kernel_panic("inactive four-level page table self-test failed");
+    uint64_t stack_marker;
+    if (!vmm_self_test(kernel_virtual_start, kernel_physical_start,
+                       (uint64_t)(uintptr_t)memory_map_request.response,
+                       (uint64_t)(uintptr_t)&stack_marker)) {
+        kernel_panic("inactive four-level page table and permission self-test failed");
     }
 
     struct page_allocator_info allocator_info;
@@ -170,7 +173,7 @@ __attribute__((noreturn)) void kernel_main(void) {
     serial_write_line("");
     serial_log(SERIAL_LOG_INFO, "bitmap verified disjoint from kernel and Limine-reserved regions");
     serial_log(SERIAL_LOG_INFO, "PMM allocation, contiguous-run, HHDM, reserved-page, and insufficient-memory checks passed");
-    serial_log(SERIAL_LOG_INFO, "inactive VMM clone, map, translation, collision, unmap, and cleanup tests passed");
+    serial_log(SERIAL_LOG_INFO, "inactive VMM clone, shared-mapping protection, translation, RW/US permissions, conditional NX, and cleanup tests passed");
     serial_write_line("[boot] kernel initialization complete; idle loop entered");
 
     for (;;) {
